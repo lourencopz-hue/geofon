@@ -437,6 +437,7 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
         <select id="setor-cidade" style="flex:1;padding:7px 10px;font-size:12.5px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)"><option value="">Município com rede...</option></select>
         <button class="btn sm primary" onclick="setor_montar()"><i class="ti ti-player-play"></i> Montar</button>
       </div>
+      <input type="file" id="setor-up-elem" accept=".csv,.txt,.xlsx,.xls" multiple style="display:none" onchange="setor_handleArquivosElem(this)">
       <div id="setor-resumo" class="card" style="padding:8px 12px;margin-bottom:10px"></div>
       <div id="setor-corpo"></div>
     </div>
@@ -16339,14 +16340,17 @@ function vol_renderComparativo(R) {
 const SETOR_TOL_PADRAO = { r0: 0.5, r1: 3.5, r2: 5, rOrigem: 300 };
 
 function setor_tipoOperavel(p) {
+  if (p._setorOp) return p._setorOp; // peça inserida pela planilha (Fase 3)
   const c = p._conexao, t = String(p.tipo || '') + ' ' + String(p.codigo || '');
   if (c === 'registro') return registroComSeta(p) ? 'descarga' : 'registro';
+  if (c === 'especial' && p._especial) return p._especial; // macro | vrp | booster (normalizarConexao)
+  if (/booster/i.test(t)) return 'booster';
   if (/macromedidor|^macro/i.test(t)) return 'macro';
   if (/\bVRP\b|redutora de press/i.test(t)) return 'vrp';
   return null;
 }
 
-function setor_montarGrafo(features, tol) {
+function setor_montarGrafo(features, tol, insercoes) {
   tol = Object.assign({}, SETOR_TOL_PADRAO, tol || {});
   const tubosFt = [], pecasFt = [];
   features.forEach(ft => {
@@ -16362,10 +16366,16 @@ function setor_montarGrafo(features, tol) {
   const ky = 110540, kx = 111320 * Math.cos(lat0 * Math.PI / 180);
   const proj = (c) => [c[0] * kx, c[1] * ky];
 
-  const tubos = [], pontas = [], pecas = [];
+  let linhas = [];
   tubosFt.forEach(t => {
     const cs = t.coords.filter(c => Array.isArray(c) && isFinite(c[0]) && isFinite(c[1]));
-    if (cs.length < 2) return;
+    if (cs.length >= 2) linhas.push({ ft: t.ft, cs });
+  });
+  const insR = setor_inserirPecas(linhas, insercoes, proj, kx, ky);
+  linhas = insR.linhas;
+  const tubos = [], pontas = [], pecas = [];
+  linhas.forEach(t => {
+    const cs = t.cs;
     let comp = 0;
     for (let i = 1; i < cs.length; i++) { const a = proj(cs[i - 1]), b = proj(cs[i]); comp += Math.hypot(b[0] - a[0], b[1] - a[1]); }
     const id = tubos.length;
@@ -16381,6 +16391,7 @@ function setor_montarGrafo(features, tol) {
     const op = setor_tipoOperavel(p);
     pecas.push({ id: pecas.length, xy: proj(c), ll: [c[1], c[0]], props: p, tipo: p._conexao, operavel: op, liga: 0 });
   });
+  insR.pecas.forEach(ip => pecas.push({ id: pecas.length, xy: proj([ip.lng, ip.lat]), ll: [ip.lat, ip.lng], props: ip.props, tipo: 'insercao', operavel: ip.operavel, liga: 0, elem: ip.elem }));
 
   // Grade espacial para achar vizinhos rápido (redes grandes, 80 mil trechos)
   const cel = Math.max(tol.r1, tol.r2, 1);
@@ -16432,11 +16443,12 @@ function setor_montarGrafo(features, tol) {
   const valvulas = [];
   pecas.forEach(p => {
     if (!p.operavel) return;
-    const lados = new Set(), vizV = [], lig = [];
+    const lados = new Set(), vizV = [], lig = [], infoLado = new Map();
+    const marcar = (r, o, dn) => { lados.add(r); if (!infoLado.has(r)) infoLado.set(r, { ll: o.ll, dn }); };
     vizinhos(p.xy, Math.max(tol.r1, tol.r2)).forEach(([k, o, d]) => {
-      if (k === 'e' && d <= tol.r1 && !bloqueado(p.xy, o.xy)) { lados.add(raiz(o.id)); o.liga++; p.liga++; lig.push(o.xy); }
+      if (k === 'e' && d <= tol.r1 && !bloqueado(p.xy, o.xy)) { marcar(raiz(o.id), o, tubos[o.tubo].dn); o.liga++; p.liga++; lig.push(o.xy); }
       else if (k === 'p' && o !== p && d <= tol.r2 && !bloqueado(p.xy, o.xy)) {
-        if (o.operavel) { vizV.push(o.id); lig.push(o.xy); } else { lados.add(raiz(E + o.id)); o.liga++; p.liga++; lig.push(o.xy); }
+        if (o.operavel) { vizV.push(o.id); lig.push(o.xy); } else { marcar(raiz(E + o.id), o, null); o.liga++; p.liga++; lig.push(o.xy); }
       }
     });
     // Registro que só achou um lado: o tubo do outro lado às vezes para um pouco mais longe
@@ -16444,9 +16456,9 @@ function setor_montarGrafo(features, tol) {
     if (p.operavel !== 'descarga' && lados.size === 1 && !vizV.length) {
       const r1 = [...lados][0];
       const cand = vizinhos(p.xy, tol.r1 * 2).filter(([k, o]) => k === 'e' && raiz(o.id) !== r1 && !bloqueado(p.xy, o.xy)).sort((a, b) => a[2] - b[2]);
-      if (cand.length) { lados.add(raiz(cand[0][1].id)); cand[0][1].liga++; p.liga++; p.ladoLargo = true; lig.push(cand[0][1].xy); }
+      if (cand.length) { marcar(raiz(cand[0][1].id), cand[0][1], tubos[cand[0][1].tubo].dn); cand[0][1].liga++; p.liga++; p.ladoLargo = true; lig.push(cand[0][1].xy); }
     }
-    p.lados = [...lados]; p.vizV = vizV;
+    p.lados = [...lados]; p.vizV = vizV; p._infoLado = infoLado;
     // Ligada dos dois lados = há ligações em sentidos opostos (produto escalar negativo)
     const vet = lig.map(q => [q[0] - p.xy[0], q[1] - p.xy[1]]);
     p.doisLados = vet.some((a, i) => vet.some((b, j) => j > i && a[0] * b[0] + a[1] * b[1] < 0));
@@ -16458,18 +16470,19 @@ function setor_montarGrafo(features, tol) {
   const gid = (r) => { if (!grupoDe.has(r)) grupoDe.set(r, nG++); return grupoDe.get(r); };
   tubos.forEach(t => { t.g = gid(raiz(t.a)); });
   pecas.forEach(p => { if (!p.operavel) p.g = gid(raiz(E + p.id)); });
-  valvulas.forEach(v => { v.gs = v.lados.map(gid); });
+  valvulas.forEach(v => { v.gs = v.lados.map(gid); v.ladosInfo = v.lados.map(r => Object.assign({ g: gid(r) }, v._infoLado.get(r))); delete v._infoLado; });
   const kmGrupo = new Float64Array(nG);
   tubos.forEach(t => { kmGrupo[t.g] += t.comp; });
   // Adjacência grupo → válvulas
   const valvDoGrupo = Array.from({ length: nG }, () => []);
   valvulas.forEach(v => v.gs.forEach(g => valvDoGrupo[g].push(v.id)));
 
-  return { tol, kx, ky, lat0, proj, tubos, pontas, pecas, valvulas, nG, kmGrupo, valvDoGrupo, vizinhos };
+  return { tol, kx, ky, lat0, proj, tubos, pontas, pecas, valvulas, nG, kmGrupo, valvDoGrupo, vizinhos, insercoes: insR.info };
 }
 
 // Estado padrão: tudo aberto, menos a descarga.
-function setor_estadoPadrao(v) { return v.operavel === 'descarga' ? 'F' : 'A'; }
+// Fase 3: o cadastro operacional (calibração) pode dizer que a peça é normalmente fechada/aberta.
+function setor_estadoPadrao(v) { if (v.normal === 'A' || v.normal === 'F') return v.normal; return v.operavel === 'descarga' ? 'F' : 'A'; }
 
 // Ponto clicado no mapa → grupo da ponta de tubo mais próxima (até rOrigem m).
 function setor_grupoMaisProximo(G, lat, lng) {
@@ -16508,12 +16521,12 @@ function setor_calcular(G, estado, origens) {
         const v = G.pecas[vid];
         if (!aberta(v)) { c.valvFronteira.add(vid); return; }
         c.valvInternas.add(vid);
-        v.gs.forEach(g2 => { if (compG[g2] === -1) { compG[g2] = c.id; pilha.push(g2); } });
+        setor_destinos(G, v, g).forEach(g2 => { if (compG[g2] === -1) { compG[g2] = c.id; pilha.push(g2); } });
         (v.vizV || []).forEach(vid2 => {
           const v2 = G.pecas[vid2];
           if (!aberta(v2)) { c.valvFronteira.add(vid2); return; }
           c.valvInternas.add(vid2);
-          v2.gs.forEach(g2 => { if (compG[g2] === -1) { compG[g2] = c.id; pilha.push(g2); } });
+          setor_destinos(G, v2, null).forEach(g2 => { if (compG[g2] === -1) { compG[g2] = c.id; pilha.push(g2); } });
         });
       });
     }
@@ -16536,21 +16549,20 @@ function setor_isolar(G, estado, origens, gruposAlvo) {
   const alvo = new Set(gruposAlvo);
   const aberta = (v) => (estado[v.id] || setor_estadoPadrao(v)) === 'A';
   const gOrig = new Set(origens.map(o => o.g).filter(g => g != null && g >= 0));
-  if ([...alvo].some(g => gOrig.has(g))) return { impossivel: 'origem', fechar: [], jaFechados: [] };
+  if ([...alvo].some(g => gOrig.has(g))) return { impossivel: 'origem', fechar: [], jaFechados: [], semNecessidade: [], perdidos: [], descargas: [], km: 0 };
   // Grupos que chegam numa origem sem atravessar o alvo (busca a partir das origens)
   const alcanca = new Uint8Array(G.nG);
   const pilha = [];
   gOrig.forEach(g => { alcanca[g] = 1; pilha.push(g); });
-  const vistosV = new Set();
-  const atravessar = (v) => {
-    if (vistosV.has(v.id) || !aberta(v)) return;
-    vistosV.add(v.id);
-    v.gs.forEach(g2 => { if (!alvo.has(g2) && !alcanca[g2]) { alcanca[g2] = 1; pilha.push(g2); } });
-    (v.vizV || []).forEach(id2 => atravessar(G.pecas[id2]));
+  const atravessar = (v, gDe, vistos) => {
+    if (vistos.has(v.id) || !aberta(v)) return;
+    vistos.add(v.id);
+    setor_destinos(G, v, gDe).forEach(g2 => { if (!alvo.has(g2) && !alcanca[g2]) { alcanca[g2] = 1; pilha.push(g2); } });
+    (v.vizV || []).forEach(id2 => atravessar(G.pecas[id2], null, vistos));
   };
   while (pilha.length) {
     const g = pilha.pop();
-    G.valvDoGrupo[g].forEach(vid => atravessar(G.pecas[vid]));
+    G.valvDoGrupo[g].forEach(vid => atravessar(G.pecas[vid], g, new Set()));
   }
   // O alvo hoje tem água? (algum registro aberto dele encosta num grupo alcançado)
   // Para cada registro que encosta no alvo: o outro lado (seguindo registros encadeados
@@ -16565,7 +16577,9 @@ function setor_isolar(G, estado, origens, gruposAlvo) {
     const vis = new Set([v.id]); const fila = [v]; let liga = false;
     while (fila.length && !liga) {
       const x = fila.pop();
-      if (x.gs.some(g => !alvo.has(g) && alcanca[g])) liga = true;
+      // a própria peça: a água tem que conseguir ir do lado alcançado para o alvo (booster tem sentido)
+      if (x === v ? x.gs.some(g => !alvo.has(g) && alcanca[g] && setor_destinos(G, x, g).some(g2 => alvo.has(g2)))
+                  : x.gs.some(g => !alvo.has(g) && alcanca[g])) liga = true;
       (x.vizV || []).forEach(id2 => { const y = G.pecas[id2]; if (!vis.has(id2) && aberta(y)) { vis.add(id2); fila.push(y); } });
     }
     if (!liga) { semNecessidade.push(vid); return; }
@@ -16591,6 +16605,153 @@ function setor_isolar(G, estado, origens, gruposAlvo) {
            impossivel: continuaComAgua.length ? 'sem_registro' : null };
 }
 
+// ---------- Fase 3: peças inseridas na rede (booster, macro e VRP das planilhas) ----------
+// O elemento vem com coordenada (planilha do SA / Gestão de Ativos) e normalmente não há um
+// bloco no DXF. O tubo mais próximo é cortado no ponto: as duas pontas recuam 1 m para cada
+// lado (assim não se juntam direto) e a peça fica no meio, ligada aos dois pedaços.
+function setor_inserirPecas(linhas, ins, proj, kx, ky) {
+  const info = [], pecas = [];
+  if (!ins || !ins.length) return { linhas, info, pecas };
+  const inv = (q) => [q[0] / kx, q[1] / ky]; // metros -> [lng, lat]
+  const prep = (l) => {
+    if (l.xy) return;
+    l.xy = l.cs.map(proj);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    l.xy.forEach(q => { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; });
+    l.bb = [x0, y0, x1, y1];
+    l.acum = [0];
+    for (let k = 1; k < l.xy.length; k++) l.acum.push(l.acum[k - 1] + Math.hypot(l.xy[k][0] - l.xy[k - 1][0], l.xy[k][1] - l.xy[k - 1][1]));
+  };
+  ins.forEach(it => {
+    const P = proj([it.lng, it.lat]);
+    let best = null;
+    linhas.forEach((l, li) => {
+      prep(l);
+      const r = Math.max(it.raio, 300);
+      if (P[0] < l.bb[0] - r || P[0] > l.bb[2] + r || P[1] < l.bb[1] - r || P[1] > l.bb[3] + r) return;
+      for (let k = 1; k < l.xy.length; k++) {
+        const a = l.xy[k - 1], b = l.xy[k], vx = b[0] - a[0], vy = b[1] - a[1], L2 = vx * vx + vy * vy;
+        let u = L2 ? ((P[0] - a[0]) * vx + (P[1] - a[1]) * vy) / L2 : 0; u = Math.max(0, Math.min(1, u));
+        const d = Math.hypot(a[0] + u * vx - P[0], a[1] + u * vy - P[1]);
+        if (!best || d < best.d) best = { d, li, s: l.acum[k - 1] + u * Math.sqrt(L2) };
+      }
+    });
+    if (!best || best.d > it.raio) { info.push({ elem: it.elem, inserido: false, dist: best ? best.d : null }); return; }
+    const l = linhas[best.li], Lt = l.acum[l.acum.length - 1], folga = 1;
+    const em = (s) => {
+      let k = 1; while (k < l.xy.length - 1 && l.acum[k] < s) k++;
+      const a = l.xy[k - 1], b = l.xy[k], L = l.acum[k] - l.acum[k - 1], u = L ? (s - l.acum[k - 1]) / L : 0;
+      return { k, xy: [a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])] };
+    };
+    let ll;
+    if (Lt < 2 * folga + 1) {
+      const q = em(Lt / 2); ll = inv(q.xy); // tubo curto demais para cortar: peça no meio, sem corte
+    } else {
+      const s = Math.max(folga + 0.5, Math.min(Lt - folga - 0.5, best.s));
+      const pA = em(s - folga), pB = em(s + folga), pP = em(s);
+      const A = l.cs.slice(0, pA.k).concat([inv(pA.xy)]);
+      const B = [inv(pB.xy)].concat(l.cs.slice(pB.k));
+      linhas.splice(best.li, 1, { ft: l.ft, cs: A }, { ft: l.ft, cs: B });
+      ll = inv(pP.xy);
+    }
+    pecas.push({ lng: ll[0], lat: ll[1], operavel: it.operavel, props: it.props, elem: it.elem });
+    info.push({ elem: it.elem, inserido: true, dist: best.d });
+  });
+  linhas.forEach(l => { delete l.xy; delete l.bb; delete l.acum; });
+  return { linhas, info, pecas };
+}
+
+// Para onde a água pode ir atravessando a peça v vindo do grupo gDe.
+// Booster com sentido: só da entrada para a saída. Lado "fechado" não passa.
+function setor_destinos(G, v, gDe) {
+  const o = G.orient && G.orient.get(v.id);
+  if (!o) return v.gs;
+  if (gDe != null && o.F.has(gDe)) return [];
+  if (o.bidir) return o.F.size ? v.gs.filter(g => !o.F.has(g)) : v.gs;
+  if (gDe == null) return [...o.S];
+  return o.E.has(gDe) ? [...o.S] : [];
+}
+
+function setor_distM(a, b) { // a, b = [lat, lng]
+  const ky = 110540, kx = 111320 * Math.cos(a[0] * Math.PI / 180);
+  return Math.hypot((a[0] - b[0]) * ky, (a[1] - b[1]) * kx);
+}
+// Papel salvo do lado mais perto (até 25 m) — o sentido fica gravado pela posição do tubo,
+// então sobrevive à troca da rede.
+function setor_papelDoLado(sentido, ll) {
+  let best = null;
+  (sentido || []).forEach(s => { if (!s || !s.ll) return; const d = setor_distM(s.ll, ll); if (d <= 25 && (!best || d < best.d)) best = { d, p: s.papel }; });
+  return best ? best.p : null;
+}
+
+// Sentido dos boosters. Manual (cadastro) vale primeiro. Sem cadastro, o app segue a água
+// a partir das origens, no estado normal da rede (sem a simulação): o lado por onde a água
+// chega é a entrada. Se a água chega por mais de um lado, não dá para saber → alerta
+// (possível recirculação) e o booster fica nos dois sentidos até alguém definir.
+function setor_orientarBoosters(G, origens) {
+  const orient = new Map(); G.orient = orient;
+  const boosters = G.valvulas.filter(v => v.operavel === 'booster');
+  if (!boosters.length) return orient;
+  const auto = [];
+  boosters.forEach(v => {
+    const o = { E: new Set(), S: new Set(), F: new Set(), modo: 'auto', bidir: false, papel: {}, alerta: null };
+    if (v.sentidoManual && v.sentidoManual.length) {
+      o.modo = 'manual';
+      v.ladosInfo.forEach((l, i) => { const p = setor_papelDoLado(v.sentidoManual, l.ll) || 'S'; o.papel[i] = p; (p === 'E' ? o.E : p === 'F' ? o.F : o.S).add(l.g); });
+      if (!o.E.size) o.alerta = 'sem_entrada';
+    } else { o.pendente = true; auto.push(v); }
+    orient.set(v.id, o);
+  });
+  const marcarUmLado = () => boosters.forEach(v => { if (v.gs.length < 2) orient.get(v.id).alerta = 'um_lado'; });
+  if (!auto.length) { marcarUmLado(); return orient; }
+  const aberta = (v) => setor_estadoPadrao(v) === 'A';
+  const molhado = new Uint8Array(G.nG), fila = [];
+  const molhar = (g) => { if (!molhado[g]) { molhado[g] = 1; fila.push(g); } };
+  origens.forEach(o => { if (o.g != null && o.g >= 0) molhar(o.g); });
+  const passa = (v) => { const o = orient.get(v.id); return aberta(v) && !(o && o.pendente); };
+  const espalhar = () => {
+    while (fila.length) {
+      const g = fila.pop();
+      G.valvDoGrupo[g].forEach(vid => {
+        const v = G.pecas[vid]; if (!passa(v)) return;
+        setor_destinos(G, v, g).forEach(molhar);
+        (v.vizV || []).forEach(id2 => { const v2 = G.pecas[id2]; if (passa(v2)) setor_destinos(G, v2, null).forEach(molhar); });
+      });
+    }
+  };
+  espalhar();
+  const definir = (v, gEnt) => {
+    const o = orient.get(v.id); o.pendente = false;
+    o.E.add(gEnt); v.gs.forEach(g => { if (g !== gEnt) o.S.add(g); });
+    v.ladosInfo.forEach((l, i) => { o.papel[i] = l.g === gEnt ? 'E' : 'S'; });
+    o.S.forEach(molhar); espalhar();
+  };
+  let mudou = true;
+  while (mudou) {
+    mudou = false;
+    for (const v of auto) {
+      const o = orient.get(v.id); if (!o.pendente || !aberta(v)) continue;
+      const molh = v.gs.filter(g => molhado[g]);
+      if (molh.length === 1) { definir(v, molh[0]); mudou = true; }
+    }
+    if (mudou) continue;
+    // Nenhum com um lado só: o primeiro com água dos dois lados fica nos dois sentidos
+    const amb = auto.find(v => { const o = orient.get(v.id); return o.pendente && aberta(v) && v.gs.filter(g => molhado[g]).length >= 2; });
+    if (amb) {
+      const o = orient.get(amb.id); o.pendente = false; o.bidir = true; o.alerta = 'recirculacao';
+      amb.ladosInfo.forEach((l, i) => { o.papel[i] = '?'; });
+      amb.gs.forEach(molhar); espalhar(); mudou = true;
+    }
+  }
+  auto.forEach(v => {
+    const o = orient.get(v.id); if (!o.pendente) return;
+    o.pendente = false; o.bidir = true; o.alerta = aberta(v) ? 'sem_agua' : 'desligado';
+    v.ladosInfo.forEach((l, i) => { o.papel[i] = '?'; });
+  });
+  marcarUmLado();
+  return orient;
+}
+
 // Inconsistências do cadastro (independe do estado das válvulas)
 function setor_inconsistencias(G) {
   const pontasSoltas = G.pontas.filter(e => e.liga === 0 && G.tubos[e.tubo].comp > 0.05);
@@ -16607,7 +16768,7 @@ const SETOR_COR_SEM_AGUA = '#e03131';   // polígono da área que ficou sem águ
 const SETOR_COR_TUBO_SEM_AGUA = '#868e96'; // tubo sem água (cinza pontilhado — não confunde com DN vermelho)
 const SETOR_COR_SEM_CADASTRO = '#ced4da'; // sem origem mesmo com tudo no padrão (erro de cadastro / origem não marcada)
 const SETOR_TIPOS_ORIGEM = { res_dist: 'Reservatório de distribuição', res_jus: 'Reservatório de jusante', eta: 'ETA', entrada: 'Entrada de outro sistema' };
-const SETOR_ROTULO_OP = { registro: 'Registro', descarga: 'Descarga', macro: 'Macromedidor', vrp: 'VRP' };
+const SETOR_ROTULO_OP = { registro: 'Registro', descarga: 'Descarga', macro: 'Macromedidor', vrp: 'VRP', booster: 'Booster' };
 // Origens já informadas pelo Lourenço (2026-11-27) — usadas só se a cidade ainda não tem nada salvo
 const SETOR_ORIGENS_CONHECIDAS = {
   maracaja: [{ nome: 'Reservatório Maracajá', tipo: 'res_dist', lat: -28.848892, lng: -49.451164 },
@@ -16630,6 +16791,8 @@ function setor_salvarLocal() {
   const st = setor_st(); if (!st.cidadeId) return;
   try { localStorage.setItem(SETOR_LS_PREFIXO + st.cidadeId, JSON.stringify({ origens: st.origens.map(o => ({ nome: o.nome, tipo: o.tipo, lat: o.lat, lng: o.lng })), estado: st.estado, tol: st.tol })); } catch(e) {}
 }
+// Origens e tolerâncias vão para o cadastro do município (banco); a simulação fica só aqui
+function setor_salvarTudo() { setor_salvarLocal(); setor_gravarDoc(); }
 function setor_lerLocal(cidadeId) {
   try { return JSON.parse(localStorage.getItem(SETOR_LS_PREFIXO + cidadeId) || 'null'); } catch(e) { return null; }
 }
@@ -16648,6 +16811,7 @@ function setor_abrirAba() {
     mapSetor.createPane('paneSetorRede').style.zIndex = 410;
     mapSetor.createPane('paneSetorValv').style.zIndex = 620;
     mapSetor.on('click', setor_cliqueMapa);
+    mapSetor.on('popupclose', () => { const st = setor_st(); if (st.ladosSel) { st.ladosSel = null; setor_desenharLados(); } });
   }
   setTimeout(() => mapSetor.invalidateSize(), 100);
   setor_render();
@@ -16664,19 +16828,25 @@ async function setor_montar() {
   for (const it of itens) { try { await garantirGeometriaCarregada(it); } catch(e) {} }
   const features = itens.flatMap(it => (it._geojson && it._geojson.features) || []);
   if (!features.length) { info.innerHTML = '<span style="color:var(--red)">Não consegui carregar a geometria desta rede.</span>'; return; }
-  if (st.cidadeId !== cidadeId) {
+  await setor_carregarElemDoc();
+  if (st.cidadeId !== cidadeId || !st.doc) {
     const salvo = setor_lerLocal(cidadeId);
+    await setor_carregarDocCidade(cidadeId);
     st.cidadeId = cidadeId;
     st.estado = (salvo && salvo.estado) || {};
-    st.tol = Object.assign({}, SETOR_TOL_PADRAO, (salvo && salvo.tol) || {});
-    const nome = textoBusca((S.cidades.find(c => c.id === cidadeId) || {}).nome || '');
-    st.origens = ((salvo && salvo.origens) || SETOR_ORIGENS_CONHECIDAS[nome] || []).map(o => Object.assign({}, o));
-    st.sel = null;
+    st.tol = Object.assign({}, SETOR_TOL_PADRAO, st.doc.tol || {});
+    st.origens = st.doc.origens.map(o => Object.assign({}, o));
+    st.sel = null; st.relImport = null;
   }
   const t0 = performance.now();
-  st.G = setor_montarGrafo(features, st.tol);
+  st.elems = setor_elemsParaRede(features);
+  const ins = setor_insercoesElems(features, st.elems);
+  st.G = setor_montarGrafo(features, st.tol, ins);
+  setor_prepararElems();
+  setor_aplicarCalib();
   st._cacheArea = null;
   st.iso = null; if (st.modo === 'isolar') st.modo = '';
+  st.ladosSel = null;
   st.msGrafo = Math.round(performance.now() - t0);
   st.temConexoes = st.G.pecas.length > 0;
   setor_desenharRede();
@@ -16684,25 +16854,38 @@ async function setor_montar() {
   setor_salvarLocal();
 }
 
+// Origens do cálculo = marcadas à mão + reservatórios e ETAs importados (cada tubo de saída
+// do reservatório é uma origem). Origem manual a menos de 80 m de um reservatório/ETA
+// importado é substituída por ele (não conta duas vezes).
 function setor_ligarOrigens() {
-  const st = setor_st();
+  const st = setor_st(); const out = [];
+  const importadas = (st.elems || []).filter(e => (e.tipo === 'reservatorio' || e.tipo === 'eta') && e.estado !== 'ignorado' && e.lados && e.lados.length);
   st.origens.forEach((o, i) => {
     o.id = i;
     const r = setor_grupoMaisProximo(st.G, o.lat, o.lng);
     o.g = r ? r.g : -1; o.dist = r ? r.d : null; o.llLig = r ? r.ll : null;
+    o.substituida = null;
+    if (o.tipo !== 'entrada') { const e = importadas.find(e => setor_distM([o.lat, o.lng], [e.lat, e.lng]) < 80); if (e) o.substituida = e.nome; }
+    if (o.g >= 0 && !o.substituida) out.push({ id: 'm' + i, nome: o.nome, g: o.g, tipo: o.tipo });
   });
+  importadas.forEach(e => e.lados.forEach((l, i) => {
+    const p = (e.papeis || [])[i];
+    if (p === 'S' || p === 'ES') out.push({ id: 'e_' + e.id + '_' + i, nome: e.nome, g: l.g, tipo: e.tipo, elemId: e.id });
+  }));
+  st.origensCalc = out;
 }
 
 function setor_recalcular(enquadrar, grupoSel) {
   const st = setor_st(); if (!st.G) return;
   setor_ligarOrigens();
   const est = {};
-  st.G.valvulas.forEach(v => { const e = st.estado[setor_chaveValv(v)]; if (e) est[v.id] = e; });
+  st.G.valvulas.forEach(v => { const e = st.estado[setor_chaveValv(v)]; if (e && e !== setor_estadoPadrao(v)) est[v.id] = e; });
   const t0 = performance.now();
-  st.R = setor_calcular(st.G, est, st.origens);
+  setor_orientarBoosters(st.G, st.origensCalc); // sentido dos boosters no estado normal
+  st.R = setor_calcular(st.G, est, st.origensCalc);
   // Mesmo cálculo com todos os registros no padrão: o que tinha água ali e agora não tem
   // ficou sem água POR CAUSA dos fechamentos; o que já não tinha é falta de origem/cadastro.
-  const base = Object.keys(est).length ? setor_calcular(st.G, {}, st.origens) : st.R;
+  const base = Object.keys(est).length ? setor_calcular(st.G, {}, st.origensCalc) : st.R;
   st.msCalc = Math.round(performance.now() - t0);
   st.R.comps.forEach(c => {
     if (c.origens.length) { c.situacao = 'agua'; return; }
@@ -16757,7 +16940,9 @@ function setor_desenharRede() {
   const incons = L.layerGroup();
   const semAgua = L.featureGroup().addTo(mapSetor);
   const isolar = L.featureGroup().addTo(mapSetor);
-  st.camadas = { rede, valv, origens, incons, semAgua, isolar };
+  const elems = L.layerGroup().addTo(mapSetor);
+  const lados = L.layerGroup().addTo(mapSetor);
+  st.camadas = { rede, valv, origens, incons, semAgua, isolar, elems, lados };
   if (st.inconsVis) incons.addTo(mapSetor);
   setor_desenharInconsistencias();
 }
@@ -16768,8 +16953,11 @@ function setor_iconeValv(v) {
   const seta = v.operavel === 'descarga';
   const tam = seta ? 34 : 20;
   let html = svgRegistro(cor, tam, rotacaoTelaConexao(v.props), seta);
-  if (v.operavel === 'macro' || v.operavel === 'vrp') {
-    html = '<div style="width:18px;height:18px;border-radius:4px;background:' + cor + ';border:2px solid #fff;color:#fff;font:700 9px/14px sans-serif;text-align:center;box-shadow:0 0 0 1px rgba(0,0,0,.25)">' + (v.operavel === 'vrp' ? 'V' : 'M') + '</div>';
+  if (v.operavel === 'macro' || v.operavel === 'vrp' || v.operavel === 'booster') {
+    const o = v.operavel === 'booster' && setor_st().G && setor_st().G.orient ? setor_st().G.orient.get(v.id) : null;
+    const anel = o && (o.alerta === 'recirculacao' || o.alerta === 'sem_entrada') ? '0 0 0 3px #f08c00' : '0 0 0 1px rgba(0,0,0,.25)';
+    const t = v.operavel === 'booster' ? 20 : 18;
+    html = '<div style="width:' + t + 'px;height:' + t + 'px;border-radius:' + (v.operavel === 'booster' ? '50%' : '4px') + ';background:' + cor + ';border:2px solid #fff;color:#fff;font:700 9px/' + (t - 4) + 'px sans-serif;text-align:center;box-shadow:' + anel + '">' + (v.operavel === 'vrp' ? 'V' : v.operavel === 'booster' ? 'B' : 'M') + '</div>';
   }
   return L.divIcon({ className: 'gf-conx-x', html, iconSize: [tam, tam], iconAnchor: [tam / 2, tam / 2] });
 }
@@ -16779,19 +16967,36 @@ function setor_popupValv(v) {
   const aberta = setor_estadoValv(v) === 'A';
   const p = v.props;
   const c = st.R.comps[st.R.compG[v.gs[0]]];
-  const html = '<b>' + SETOR_ROTULO_OP[v.operavel] + (p.DN ? ' DN ' + escHtml(p.DN) : '') + '</b>' +
+  const normal = setor_estadoPadrao(v), padraoCAD = v.operavel === 'descarga' ? 'F' : 'A';
+  const booster = v.operavel === 'booster';
+  const o = booster && st.G.orient ? st.G.orient.get(v.id) : null;
+  const txtA = booster ? 'ligado' : 'aberto', txtF = booster ? 'desligado' : 'fechado';
+  let html = '<div style="min-width:230px"><b>' + (v.elem ? escHtml(v.elem.nome) : SETOR_ROTULO_OP[v.operavel] + (p.DN ? ' DN ' + escHtml(p.DN) : '')) + '</b>' +
+    (v.elem ? '<br><small>' + SETOR_ROTULO_OP[v.operavel] + (v.elem.sub ? ' · ' + escHtml(v.elem.sub) : '') + (v.elem.dn ? ' DN ' + escHtml(v.elem.dn) : '') + ' · ' + escHtml(SETOR_NOME_FONTE[v.elem.fonte] || '') + (v.elem.estado === 'inserido' ? ' (inserido no tubo)' : '') + '</small>' : '') +
     (p.codigo ? '<br><small>' + escHtml(p.codigo) + '</small>' : '') +
     '<br><small>' + v.ll[0].toFixed(6) + ', ' + v.ll[1].toFixed(6) + '</small>' +
-    '<br>Situação (simulação): <b style="color:' + (aberta ? 'var(--green)' : 'var(--red)') + '">' + (aberta ? 'aberto' : 'fechado') + '</b>' +
-    (setor_estadoPadrao(v) === 'F' ? '<br><small style="color:var(--text3)">Descarga: fechada no padrão</small>' : '') +
+    '<div style="margin-top:5px;font-size:12px">Situação normal (cadastro): <b>' + (normal === 'A' ? txtA : txtF) + '</b>' + (v.normal ? ' <small style="color:var(--blue)">ajustado</small>' : '') + '</div>' +
+    '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px">' +
+      '<button class="btn sm" onclick="setor_definirNormal(' + v.id + ',\'' + (normal === 'A' ? 'F' : 'A') + '\')">' + (normal === 'A' ? 'É normalmente ' + txtF : 'É normalmente ' + txtA) + '</button>' +
+      (v.normal ? '<button class="btn sm" onclick="setor_definirNormal(' + v.id + ',\'\')" title="Voltar ao padrão do DXF">Padrão (' + (padraoCAD === 'A' ? txtA : txtF) + ')</button>' : '') + '</div>' +
+    (setor_calibChaveValv(v) && setor_calibDe(setor_calibChaveValv(v)) ? '<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin-top:4px;cursor:pointer"><input type="checkbox"' + (v.calibSit === 'campo' ? ' checked' : '') + ' onchange="setor_definirSitCampo(' + v.id + ',this.checked)"> Conferido em campo</label>' : '');
+  if (booster) {
+    const sit = v.elem ? setor_situacaoElem(v.elem) : null;
+    html += '<div style="margin-top:6px;font-size:12px;border-top:1px solid var(--border);padding-top:5px"><b>Sentido</b> · ' + setor_txtSentido(o) + '</div>' +
+      setor_htmlLados('v', v.id) +
+      (o && o.modo === 'manual' ? '<button class="btn sm" style="margin-top:4px" onclick="setor_definirPapel(\'v\',' + v.id + ',0,\'auto\')"><i class="ti ti-wand"></i> Voltar ao automático</button>' : '');
+    st.ladosSel = { kind: 'v', id: v.id };
+  } else st.ladosSel = null;
+  html += '<div style="margin-top:6px;border-top:1px solid var(--border);padding-top:5px;font-size:12px">Simulação: <b style="color:' + (aberta ? 'var(--green)' : 'var(--red)') + '">' + (aberta ? txtA : txtF) + '</b>' +
     (!v.doisLados && v.operavel !== 'descarga' ? '<br><small style="color:var(--amber)">Ligado só de um lado da rede — conferir o cadastro</small>' : '') +
-    '<div style="margin-top:6px"><button class="btn sm ' + (aberta ? 'danger' : 'primary') + '" onclick="setor_alternarValv(' + v.id + ')">' + (aberta ? '<i class="ti ti-lock"></i> Fechar' : '<i class="ti ti-lock-open"></i> Abrir') + '</button></div>';
+    '<div style="margin-top:4px"><button class="btn sm ' + (aberta ? 'danger' : 'primary') + '" onclick="setor_alternarValv(' + v.id + ')">' + (aberta ? '<i class="ti ti-lock"></i> ' + (booster ? 'Desligar' : 'Fechar') : '<i class="ti ti-lock-open"></i> ' + (booster ? 'Ligar' : 'Abrir')) + '</button></div></div></div>';
   L.popup({ offset: [0, -6] }).setLatLng(v.ll).setContent(html).openOn(mapSetor);
+  setor_desenharLados();
   if (c) { st.sel = c.id; setor_pintar(); setor_render(); }
 }
 
 function setor_alternarValv(vid) {
-  const st = setor_st();
+  const st = setor_st(); st.ladosSel = null;
   const v = st.G.pecas[vid];
   const k = setor_chaveValv(v);
   const novo = setor_estadoValv(v) === 'A' ? 'F' : 'A';
@@ -16825,12 +17030,14 @@ function setor_pintar() {
   });
   st.G.valvulas.forEach(v => { const mk = st.marcValv[v.id]; const e = setor_estadoValv(v); if (mk && mk._gfEstado !== e) { mk.setIcon(setor_iconeValv(v)); mk._gfEstado = e; } });
   const lo = st.camadas.origens; lo.clearLayers();
+  setor_desenharElems();
+  setor_desenharLados();
   st.origens.forEach(o => {
-    const cor = o.g >= 0 ? (st.R.comps[st.R.compG[o.g]] || {}).cor || '#1c7ed6' : '#868e96';
+    const cor = o.g >= 0 && !o.substituida ? (st.R.comps[st.R.compG[o.g]] || {}).cor || '#1c7ed6' : '#868e96';
     lo.addLayer(L.marker([o.lat, o.lng], { pane: 'paneSetorValv', icon: L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 13],
       html: '<div style="width:26px;height:26px;border-radius:50%;background:' + cor + ';border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);color:#fff;display:flex;align-items:center;justify-content:center"><i class="ti ti-' + (o.tipo === 'eta' ? 'building-factory-2' : o.tipo === 'entrada' ? 'arrow-big-right-lines' : 'droplet') + '" style="font-size:14px"></i></div>' }) })
-      .bindTooltip(escHtml(o.nome) + (o.dist != null ? ' — ligada à rede a ' + Math.round(o.dist) + ' m' : ' — longe da rede'), { direction: 'top' }));
-    if (o.llLig) lo.addLayer(L.polyline([[o.lat, o.lng], o.llLig], { pane: 'paneSetorRede', renderer: st.rendRede, interactive: false, color: cor, weight: 2, dashArray: '3 4' }));
+      .bindTooltip(escHtml(o.nome) + (o.substituida ? ' — substituída pelo cadastro importado: ' + escHtml(o.substituida) : o.dist != null ? ' — ligada à rede a ' + Math.round(o.dist) + ' m' : ' — longe da rede'), { direction: 'top' }));
+    if (o.llLig && !o.substituida) lo.addLayer(L.polyline([[o.lat, o.lng], o.llLig], { pane: 'paneSetorRede', renderer: st.rendRede, interactive: false, color: cor, weight: 2, dashArray: '3 4' }));
   });
 }
 
@@ -16922,7 +17129,7 @@ function setor_isoCalcular() {
   if (!st.G || !iso.grupos.size) { iso.r = null; setor_isoDesenhar(); setor_render(); return; }
   const est = {};
   st.G.valvulas.forEach(v => { const e = st.estado[setor_chaveValv(v)]; if (e) est[v.id] = e; });
-  iso.r = setor_isolar(st.G, est, st.origens, [...iso.grupos]);
+  iso.r = setor_isolar(st.G, est, st.origensCalc, [...iso.grupos]);
   setor_isoDesenhar(); setor_render();
 }
 // Destaque: amarelo = trecho escolhido; laranja = o que também fica sem água; anel vermelho = registro a fechar
@@ -17008,6 +17215,11 @@ function setor_isoCardHTML() {
 function setor_selecionarTubo(t) {
   const st = setor_st();
   if (st.modo === 'origem') return; // no modo de marcar origem o clique vai para o mapa
+  if (st.ladosSel && st.modo !== 'isolar') { // editando o sentido: clique num tubo de um dos lados troca o papel dele
+    const { lados } = setor_ladosAtuais(st.ladosSel.kind, st.ladosSel.id);
+    const i = lados.findIndex(l => l.g === t.g);
+    if (i >= 0) { setor_ciclarPapel(st.ladosSel.kind, st.ladosSel.id, i); return; }
+  }
   if (st.modo === 'isolar') { setor_isoAlternarGrupo(t.g); return; }
   st.sel = st.R.compG[t.g];
   setor_limparContorno();
@@ -17032,7 +17244,7 @@ function setor_cliqueMapa(ev) {
   st.origens.push({ nome: 'Origem ' + (st.origens.length + 1), tipo: 'res_dist', lat: +ev.latlng.lat.toFixed(6), lng: +ev.latlng.lng.toFixed(6) });
   st.modo = '';
   document.getElementById('setor-map').style.cursor = '';
-  setor_salvarLocal();
+  setor_salvarTudo();
   setor_recalcular(false);
 }
 function setor_modoOrigem() {
@@ -17046,7 +17258,7 @@ function setor_modoOrigem() {
 function setor_editarOrigem(i, campo, valor) {
   const st = setor_st(); const o = st.origens[i]; if (!o) return;
   o[campo] = valor;
-  setor_salvarLocal();
+  setor_salvarTudo();
   if (campo === 'tipo') setor_pintar();
   setor_render();
 }
@@ -17054,7 +17266,7 @@ function setor_removerOrigem(i) {
   const st = setor_st();
   if (!confirm('Remover a origem "' + st.origens[i].nome + '"?')) return;
   st.origens.splice(i, 1);
-  setor_salvarLocal();
+  setor_salvarTudo();
   setor_recalcular(false);
 }
 function setor_irPara(lat, lng, z) { mapSetor.setView([lat, lng], z || 18); }
@@ -17062,7 +17274,7 @@ function setor_irPara(lat, lng, z) { mapSetor.setView([lat, lng], z || 18); }
 function setor_aplicarTol() {
   const st = setor_st();
   ['r0', 'r1', 'r2'].forEach(k => { const v = parseFloat(String(document.getElementById('setor-tol-' + k).value).replace(',', '.')); if (isFinite(v) && v >= 0 && v <= 30) st.tol[k] = v; });
-  setor_salvarLocal();
+  setor_salvarTudo();
   setor_montar();
 }
 
@@ -17134,12 +17346,616 @@ function setor_baixarRegistrosCSV() {
   a.download = 'registros_setor_' + (st.sel + 1) + '.csv'; a.click();
 }
 
+// ---------- Fase 3: cadastro operacional (calibração) e elementos importados ----------
+// Banco: coleção "setorizacao".
+//   {SETOR}_{cidadeId}   → { calib: { chave: {...} }, origens: [...], tol }  (por município)
+//   {SETOR}__elementos   → { elementos: [...], arquivos: { fonte: {nome, em, por, n} } }
+// calib: "p_…" = peça do DXF, reconhecida pela posição (até 2 m) quando a rede é trocada;
+//        "e_<id>" = elemento importado (reservatório, ETA, booster, macro, VRP), pelo código.
+// A simulação (abre/fecha de estudo) continua só neste computador.
+const SETOR_COLECAO = 'setorizacao';
+const SETOR_RAIO_CALIB = 2;      // m — reconhecer a mesma peça no DXF novo
+const SETOR_RAIO_LADO_RES = 50;  // m — tubos que chegam no reservatório / ETA
+const SETOR_RAIO_INS = { booster: 30, macro: 15, vrp: 15 }; // m — distância máxima ao tubo para inserir
+const SETOR_ROTULO_ELEM = { reservatorio: 'Reservatório', eta: 'ETA', booster: 'Booster', macro: 'Macromedidor', vrp: 'VRP' };
+const SETOR_PAPEL_BOOSTER = { E: 'Entrada (montante)', S: 'Saída (jusante)', F: 'Fechado' };
+const SETOR_PAPEL_RES = { S: 'Saída (abastece a rede)', ES: 'Entrada e saída (compensação)', E: 'Entrada (adução)', N: 'Não ligado' };
+const SETOR_COR_PAPEL = { E: '#1c7ed6', S: '#2f9e44', ES: '#7048e8', F: '#e03131', N: '#868e96', '?': '#f08c00' };
+
+function setor_docIdCidade(cid) { return setorAtual() + '_' + cid; }
+function setor_docIdElem() { return setorAtual() + '__elementos'; }
+async function setor_lerBanco(id) {
+  try {
+    const { db, doc, getDoc } = window.FB;
+    const s = await getDoc(doc(db, SETOR_COLECAO, id));
+    return { ok: true, dados: s.exists() ? s.data() : null };
+  } catch (e) { console.warn('setorizacao: ler', id, e.code || e); return { ok: false, erro: e.code || e.message || String(e) }; }
+}
+async function setor_gravarBanco(id, dados) {
+  try {
+    const { db, doc, setDoc, serverTimestamp } = window.FB;
+    await setDoc(doc(db, SETOR_COLECAO, id), Object.assign({}, dados, { setor: setorAtual(), atualizadoEm: serverTimestamp ? serverTimestamp() : new Date(), atualizadoPor: S.user?.email || '' }));
+    return { ok: true };
+  } catch (e) { console.warn('setorizacao: gravar', id, e.code || e); return { ok: false, erro: e.code || e.message || String(e) }; }
+}
+function setor_lerLocalJSON(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
+function setor_gravarLocalJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+function setor_situacaoBanco(r) {
+  const st = setor_st();
+  st.banco = r.ok ? 'ok' : (r.erro === 'permission-denied' ? 'regra' : 'erro');
+  st.bancoErro = r.ok ? '' : r.erro;
+}
+
+// Documento do município: banco > cópia local > dados antigos (localStorage da Fase 1/2)
+async function setor_carregarDocCidade(cid) {
+  const st = setor_st();
+  const r = await setor_lerBanco(setor_docIdCidade(cid));
+  setor_situacaoBanco(r);
+  const local = setor_lerLocalJSON('geofon_setor_doc_' + setor_docIdCidade(cid));
+  let d = r.ok && r.dados ? r.dados : local;
+  if (!d) {
+    const antigo = setor_lerLocal(cid);
+    const nome = textoBusca((S.cidades.find(c => c.id === cid) || {}).nome || '');
+    d = { calib: {}, origens: (antigo && antigo.origens) || SETOR_ORIGENS_CONHECIDAS[nome] || [], tol: (antigo && antigo.tol) || {} };
+  }
+  st.doc = { calib: Object.assign({}, d.calib || {}), origens: (d.origens || []).map(o => Object.assign({}, o)), tol: Object.assign({}, d.tol || {}) };
+}
+async function setor_carregarElemDoc(forcar) {
+  const st = setor_st();
+  if (st.elemDoc && !forcar) return st.elemDoc;
+  const r = await setor_lerBanco(setor_docIdElem());
+  const local = setor_lerLocalJSON('geofon_setor_doc_' + setor_docIdElem());
+  const d = r.ok && r.dados ? r.dados : local;
+  st.elemDoc = { elementos: (d && d.elementos) || [], arquivos: (d && d.arquivos) || {} };
+  return st.elemDoc;
+}
+function setor_gravarDoc() {
+  const st = setor_st(); if (!st.cidadeId || !st.doc) return;
+  st.doc.origens = st.origens.map(o => ({ nome: o.nome, tipo: o.tipo, lat: o.lat, lng: o.lng }));
+  st.doc.tol = Object.assign({}, st.tol);
+  const id = setor_docIdCidade(st.cidadeId);
+  const dados = { cidadeId: st.cidadeId, calib: st.doc.calib, origens: st.doc.origens, tol: st.doc.tol };
+  setor_gravarLocalJSON('geofon_setor_doc_' + id, dados);
+  clearTimeout(st._tGravar);
+  st.gravando = true;
+  st._tGravar = setTimeout(async () => {
+    const r = await setor_gravarBanco(id, dados);
+    st.gravando = false; setor_situacaoBanco(r); setor_render();
+  }, 600);
+}
+async function setor_gravarElemDoc() {
+  const st = setor_st();
+  const dados = { elementos: st.elemDoc.elementos, arquivos: st.elemDoc.arquivos };
+  setor_gravarLocalJSON('geofon_setor_doc_' + setor_docIdElem(), dados);
+  const r = await setor_gravarBanco(setor_docIdElem(), dados);
+  setor_situacaoBanco(r);
+  return r;
+}
+
+// ---- Calibração das peças ----
+function setor_classeOp(op) { return op === 'registro' || op === 'descarga' ? 'reg' : op; }
+function setor_calibChaveValv(v, criar) {
+  if (v.elem) return 'e_' + v.elem.id;
+  if (v.calibKey) return v.calibKey;
+  if (!criar) return null;
+  v.calibKey = 'p_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  return v.calibKey;
+}
+function setor_calibDe(chave) { const st = setor_st(); return (chave && st.doc && st.doc.calib[chave]) || null; }
+// Grava/atualiza o ajuste. Campos vazios (null/undefined/'') são apagados; ajuste sem nada útil sai.
+function setor_calibGravar(chave, campos, base) {
+  const st = setor_st(); const c = st.doc.calib;
+  const r = Object.assign({}, c[chave] || {}, base || {}, campos);
+  Object.keys(r).forEach(k => { if (r[k] === undefined || r[k] === null || r[k] === '' || r[k] === false) delete r[k]; });
+  const util = r.normal || (r.sentido && r.sentido.length) || r.obs || r.ignorar || r.confirmado || r.sit;
+  if (!util) delete c[chave];
+  else { r.em = new Date().toISOString(); r.por = S.user?.email || ''; c[chave] = r; }
+  setor_gravarDoc();
+}
+function setor_calibBaseValv(v) {
+  return v.elem ? { tipo: v.elem.tipo, nome: v.elem.nome } : { tipo: v.operavel, ll: [+v.ll[0].toFixed(7), +v.ll[1].toFixed(7)], dn: v.props.DN || '', bloco: v.props.bloco || '' };
+}
+// Depois de montar o grafo: devolve a cada peça o ajuste salvo. Peça do DXF = a operável da
+// mesma classe mais perto, até 2 m. O que não acha par fica na lista (não é apagado).
+function setor_aplicarCalib() {
+  const st = setor_st(), G = st.G, calib = st.doc.calib || {};
+  const rel = { reconhecidas: 0, mudaram: [], semPar: [], total: 0, campo: 0 };
+  const usado = new Set();
+  G.valvulas.forEach(v => {
+    if (!v.elem) return;
+    const r = calib['e_' + v.elem.id]; if (!r) return;
+    if (r.normal) v.normal = r.normal;
+    if (r.sentido) v.sentidoManual = r.sentido;
+    v.calibSit = r.sit || '';
+  });
+  Object.entries(calib).forEach(([k, r]) => {
+    if (r.sit === 'campo') rel.campo++;
+    rel.total++;
+    if (!k.startsWith('p_') || !r.ll) return;
+    const xy = G.proj([r.ll[1], r.ll[0]]);
+    let best = null;
+    G.vizinhos(xy, SETOR_RAIO_CALIB).forEach(([kind, o, d]) => {
+      if (kind === 'p' && o.operavel && !o.elem && !usado.has(o.id) && setor_classeOp(o.operavel) === setor_classeOp(r.tipo) && (!best || d < best.d)) best = { o, d };
+    });
+    if (!best) { rel.semPar.push(k); return; }
+    const v = best.o;
+    usado.add(v.id); v.calibKey = k;
+    if (r.normal) v.normal = r.normal;
+    if (r.sentido) v.sentidoManual = r.sentido;
+    v.calibSit = r.sit || '';
+    rel.reconhecidas++;
+    if ((r.dn || '') !== (v.props.DN || '') || (r.bloco || '') !== (v.props.bloco || '') || v.operavel !== r.tipo)
+      rel.mudaram.push({ k, vid: v.id, antes: (r.dn ? 'DN ' + r.dn : '') + (r.bloco ? ' ' + r.bloco : ''), depois: (v.props.DN ? 'DN ' + v.props.DN : '') + (v.props.bloco ? ' ' + v.props.bloco : ''), d: best.d });
+  });
+  st.calibRel = rel;
+}
+function setor_definirNormal(vid, valor) {
+  const st = setor_st(); const v = st.G.pecas[vid];
+  const k = setor_calibChaveValv(v, true);
+  const padraoCAD = v.operavel === 'descarga' ? 'F' : 'A';
+  v.normal = valor && valor !== padraoCAD ? valor : undefined;
+  setor_calibGravar(k, { normal: v.normal || null }, setor_calibBaseValv(v));
+  const ks = setor_chaveValv(v);
+  if (st.estado[ks] === setor_estadoPadrao(v)) { delete st.estado[ks]; setor_salvarLocal(); }
+  mapSetor.closePopup();
+  setor_recalcular(false, v.gs[0]);
+  toast('Situação normal guardada no cadastro');
+}
+function setor_definirSitCampo(vid, campo) {
+  const st = setor_st(); const v = st.G.pecas[vid];
+  const k = setor_calibChaveValv(v, true);
+  v.calibSit = campo ? 'campo' : '';
+  setor_calibGravar(k, { sit: v.calibSit || null }, setor_calibBaseValv(v));
+  setor_render();
+}
+function setor_calibDescartar(k) {
+  const st = setor_st(); const r = st.doc.calib[k]; if (!r) return;
+  if (!confirm('Descartar o ajuste guardado desta peça? (' + (SETOR_ROTULO_OP[r.tipo] || r.tipo) + (r.dn ? ' DN ' + r.dn : '') + ')')) return;
+  delete st.doc.calib[k]; setor_gravarDoc();
+  setor_aplicarCalibERecalcular();
+}
+// Peça sem par: passar o ajuste para a peça da mesma classe mais perto (até 15 m)
+function setor_calibReligar(k) {
+  const st = setor_st(), G = st.G; const r = st.doc.calib[k]; if (!r || !r.ll) return;
+  const xy = G.proj([r.ll[1], r.ll[0]]);
+  const ocupadas = new Set(G.valvulas.filter(v => v.calibKey).map(v => v.id));
+  let best = null;
+  G.vizinhos(xy, 15).forEach(([kind, o, d]) => { if (kind === 'p' && o.operavel && !o.elem && !ocupadas.has(o.id) && setor_classeOp(o.operavel) === setor_classeOp(r.tipo) && (!best || d < best.d)) best = { o, d }; });
+  if (!best) { toast('Nenhuma peça desse tipo livre a menos de 15 m'); return; }
+  r.ll = [+best.o.ll[0].toFixed(7), +best.o.ll[1].toFixed(7)]; r.dn = best.o.props.DN || ''; r.bloco = best.o.props.bloco || ''; r.tipo = best.o.operavel;
+  setor_gravarDoc();
+  setor_aplicarCalibERecalcular();
+  toast('Ajuste passado para a peça a ' + best.d.toFixed(1) + ' m');
+}
+function setor_calibAceitarMudanca(k) {
+  const st = setor_st(); const r = st.doc.calib[k]; const v = st.G.valvulas.find(x => x.calibKey === k); if (!r || !v) return;
+  r.dn = v.props.DN || ''; r.bloco = v.props.bloco || ''; r.tipo = v.operavel; r.ll = [+v.ll[0].toFixed(7), +v.ll[1].toFixed(7)];
+  setor_gravarDoc(); setor_aplicarCalibERecalcular();
+}
+function setor_aplicarCalibERecalcular() {
+  const st = setor_st();
+  st.G.valvulas.forEach(v => { delete v.normal; delete v.calibKey; delete v.sentidoManual; delete v.calibSit; });
+  setor_aplicarCalib(); setor_prepararElems(); setor_recalcular(false);
+}
+
+// ---- Elementos importados ----
+function setor_lerCoord(s) {
+  const m = String(s == null ? '' : s).replace(/[°º]/g, ' ').match(/-?\d{1,3}[.,]\d+/g);
+  if (!m || m.length < 2) return null;
+  let lat = parseFloat(m[0].replace(',', '.')), lng = parseFloat(m[1].replace(',', '.'));
+  if (!isFinite(lat) || !isFinite(lng)) return null;
+  if (lat > 0) lat = -lat; if (lng > 0) lng = -lng; // SC fica no sul e no oeste
+  if (lat < -29.6 || lat > -25.8 || lng < -54 || lng > -48.2) return null;
+  return { lat: +lat.toFixed(7), lng: +lng.toFixed(7) };
+}
+function setor_parseCSV(txt) {
+  txt = String(txt || '').replace(/^﻿/, '');
+  const l1 = txt.split(/\r?\n/, 1)[0] || '';
+  const sep = (l1.match(/;/g) || []).length > (l1.match(/,/g) || []).length ? ';' : ',';
+  const rows = []; let row = [], cel = '', q = false;
+  for (let i = 0; i < txt.length; i++) {
+    const ch = txt[i];
+    if (q) {
+      if (ch === '"') { if (txt[i + 1] === '"') { cel += '"'; i++; } else q = false; }
+      else cel += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === sep) { row.push(cel); cel = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && txt[i + 1] === '\n') i++; row.push(cel); cel = ''; if (row.some(x => x !== '')) rows.push(row); row = []; }
+    else cel += ch;
+  }
+  row.push(cel); if (row.some(x => x !== '')) rows.push(row);
+  return rows;
+}
+function setor_txtCurto(v, n) { const s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); return s.length > (n || 160) ? s.slice(0, n || 160) + '…' : s; }
+// Linhas (1ª = cabeçalho) de um CSV do SA ou planilha simples → elementos
+function setor_elemDeLinhas(rows) {
+  if (!rows.length) throw new Error('arquivo vazio');
+  const cab = rows[0].map(h => textoBusca(h));
+  const col = (...nomes) => { for (const n of nomes) { const i = cab.indexOf(n); if (i >= 0) return i; } return -1; };
+  const val = (r, i) => i >= 0 ? String(r[i] == null ? '' : r[i]).trim() : '';
+  let fonte = null;
+  if (col('cod. eta') >= 0) fonte = 'eta';
+  else if (col('cod. reservatorio') >= 0) fonte = 'reservatorio';
+  else if (col('cod. elevatoria') >= 0) fonte = 'elevatoria';
+  else if (col('tipo') >= 0 && (col('coordenadas') >= 0 || (col('latitude', 'lat') >= 0 && col('longitude', 'lng', 'lon') >= 0))) fonte = 'planilha';
+  if (!fonte) throw new Error('não reconheci as colunas (esperava os CSV do SA de ETA, reservatório ou elevatória, ou uma planilha com tipo e coordenadas)');
+  const cCoord = col('coordenadas'), cLat = col('latitude', 'lat'), cLng = col('longitude', 'lng', 'lon');
+  const cSit = col('situacao'), cLoc = col('localidade', 'municipio');
+  const ign = { situacao: 0, coord: 0, captacao: 0 };
+  const els = [];
+  rows.slice(1).forEach(r => {
+    const sit = textoBusca(val(r, cSit));
+    if (sit && sit !== 'operacao' && sit !== 'operando') { ign.situacao++; return; }
+    const c = setor_lerCoord(val(r, cCoord)) || (cLat >= 0 && cLng >= 0 ? setor_lerCoord(val(r, cLat) + ' ' + val(r, cLng)) : null);
+    let e = null;
+    if (fonte === 'eta') e = { id: 'ETA_' + val(r, col('cod. eta')), tipo: 'eta', cod: val(r, col('eta')), nome: val(r, col('descricao eta')) || val(r, col('eta')), obs: val(r, col('observacao')) };
+    else if (fonte === 'reservatorio') {
+      const obs = [val(r, col('observacao')), val(r, col('complemento'))].filter(Boolean).join(' · ');
+      e = { id: 'RES_' + val(r, col('cod. reservatorio')), tipo: 'reservatorio', cod: val(r, col('reservatorio')), nome: val(r, col('descricao reservatorio')) || val(r, col('reservatorio')),
+            sub: val(r, col('fix. reservatorio')), obs };
+      if (/compensa|jusante/i.test(obs + ' ' + e.nome)) e.jus = true;
+    } else if (fonte === 'elevatoria') {
+      const cod = val(r, col('elevatoria'));
+      if (textoBusca(val(r, col('tipo elevatoria'))) === 'bruta' || /-(GRV|ERB)\d/i.test(cod)) { ign.captacao++; return; }
+      e = { id: 'ELE_' + val(r, col('cod. elevatoria')), tipo: 'booster', sub: /-ERT\d/i.test(cod) ? 'ERAT' : 'Booster', cod,
+            nome: val(r, col('descricao elevatoria')) || cod, obs: [val(r, col('recalque unidade')), val(r, col('observacao'))].filter(Boolean).join(' · ') };
+    } else {
+      const t = textoBusca(val(r, col('tipo')));
+      const tipo = /reserv/.test(t) ? 'reservatorio' : /eta/.test(t) ? 'eta' : /booster|elevat|erat/.test(t) ? 'booster' : /macro/.test(t) ? 'macro' : /vrp|redutora/.test(t) ? 'vrp' : null;
+      if (!tipo) return;
+      const cod = val(r, col('codigo', 'cod', 'id'));
+      e = { id: 'PLA_' + (cod || (c ? c.lat + '_' + c.lng : els.length)), tipo, cod, nome: val(r, col('nome', 'descricao')) || SETOR_ROTULO_ELEM[tipo], obs: val(r, col('observacao', 'obs')) };
+    }
+    if (!c) { ign.coord++; return; }
+    e.lat = c.lat; e.lng = c.lng; e.mun = val(r, cLoc); e.fonte = fonte; e.obs = setor_txtCurto(e.obs);
+    e.id = e.id.replace(/[^A-Za-z0-9_.-]/g, '_');
+    els.push(e);
+  });
+  return { fonte, elementos: els, ign };
+}
+// Planilha Gestão de Ativos - DIPEO: aba Ponto. MVA - Água = macromedidor, MPE - VRP = VRP.
+function setor_elemDeAtivos(wb) {
+  const ws = wb.Sheets['Ponto']; if (!ws) throw new Error('a planilha não tem a aba "Ponto"');
+  const linhas = XLSX.utils.sheet_to_json(ws, { defval: '', raw: false });
+  const ign = { situacao: 0, coord: 0, outras: 0 };
+  const els = [];
+  linhas.forEach(o => {
+    const r = {}; Object.keys(o).forEach(k => { r[textoBusca(k)] = o[k]; });
+    const ap = textoBusca(r['aplicacao']);
+    const tipo = ap === 'mva - agua' ? 'macro' : ap === 'mpe - vrp' ? 'vrp' : null;
+    if (!tipo) { ign.outras++; return; }
+    const sit = textoBusca(r['situacao']);
+    if (sit && !['operando', 'manutencao', 'desligado'].includes(sit)) { ign.situacao++; return; }
+    const c = setor_lerCoord(r['localizacao']);
+    if (!c) { ign.coord++; return; }
+    const pid = String(r['ponto id'] || '').trim(); if (!pid) return;
+    els.push({ id: ('ATV_' + pid).replace(/[^A-Za-z0-9_.-]/g, '_'), fonte: 'ativos', tipo, nome: setor_txtCurto(r['nome'], 80) || SETOR_ROTULO_ELEM[tipo], cod: String(r['tag'] || '').trim(),
+      dn: String(r['dn rede'] || '').replace(/\.0$/, ''), lat: c.lat, lng: c.lng, mun: String(r['nome do sistema'] || '').trim(), obs: setor_txtCurto([r['finalidade'], r['situacao']].filter(Boolean).join(' · ')) });
+  });
+  return { fonte: 'ativos', elementos: els, ign };
+}
+async function setor_lerArquivoElem(f) {
+  if (/\.csv$|\.txt$/i.test(f.name)) return setor_elemDeLinhas(setor_parseCSV(await f.text()));
+  const wb = XLSX.read(new Uint8Array(await f.arrayBuffer()), { type: 'array' });
+  if (wb.Sheets['Ponto'] && wb.Sheets['Sistemas']) return setor_elemDeAtivos(wb);
+  return setor_elemDeLinhas(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: false }));
+}
+const SETOR_NOME_FONTE = { eta: 'ETA (SA)', reservatorio: 'Reservatórios (SA)', elevatoria: 'Elevatórias e boosters (SA)', ativos: 'Gestão de Ativos (macro e VRP)', planilha: 'Planilha' };
+function setor_importarElementos() { document.getElementById('setor-up-elem').click(); }
+async function setor_handleArquivosElem(input) {
+  const files = [...(input.files || [])]; input.value = '';
+  if (!files.length) return;
+  const st = setor_st();
+  toast('Lendo ' + files.length + ' arquivo(s)...');
+  await setor_carregarElemDoc();
+  const rel = [];
+  for (const f of files) {
+    try {
+      const r = await setor_lerArquivoElem(f);
+      const unico = new Map(); r.elementos.forEach(e => unico.set(e.id, e));
+      const els = [...unico.values()];
+      st.elemDoc.elementos = (st.elemDoc.elementos || []).filter(e => e.fonte !== r.fonte).concat(els);
+      st.elemDoc.arquivos = Object.assign({}, st.elemDoc.arquivos, { [r.fonte]: { nome: f.name, em: new Date().toISOString(), por: S.user?.email || '', n: els.length } });
+      const i = r.ign; const partes = [];
+      if (i.situacao) partes.push(i.situacao + ' fora de operação');
+      if (i.coord) partes.push(i.coord + ' sem coordenada válida');
+      if (i.captacao) partes.push(i.captacao + ' de água bruta/captação');
+      rel.push('<b>' + escHtml(SETOR_NOME_FONTE[r.fonte]) + '</b>: ' + els.length + ' importados' + (partes.length ? ' · ignorados: ' + partes.join(', ') : ''));
+    } catch (e) { console.error(e); rel.push('<span style="color:var(--red)">' + escHtml(f.name) + ': ' + escHtml(e.message || String(e)) + '</span>'); }
+  }
+  const g = await setor_gravarElemDoc();
+  if (!g.ok) rel.push('<span style="color:var(--amber)">Guardado só neste computador (o banco recusou: ' + escHtml(g.erro) + ').</span>');
+  st.relImport = rel;
+  if (st.G) await setor_montar(); else setor_render();
+}
+
+// Elementos que caem na rede deste município: dentro do retângulo da rede (+400 m)
+function setor_elemsParaRede(features) {
+  const st = setor_st();
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  features.forEach(ft => {
+    if (!ft || !ft.geometry || ehFeatureConexao(ft)) return;
+    const cs = ft.geometry.type === 'LineString' ? [ft.geometry.coordinates] : ft.geometry.type === 'MultiLineString' ? ft.geometry.coordinates : [];
+    cs.forEach(l => l.forEach(c => { if (c[0] < x0) x0 = c[0]; if (c[0] > x1) x1 = c[0]; if (c[1] < y0) y0 = c[1]; if (c[1] > y1) y1 = c[1]; }));
+  });
+  const m = 0.004;
+  return ((st.elemDoc && st.elemDoc.elementos) || []).filter(e => e.lng >= x0 - m && e.lng <= x1 + m && e.lat >= y0 - m && e.lat <= y1 + m)
+    .map(e => Object.assign({}, e, { cal: (st.doc.calib['e_' + e.id]) || {} }));
+}
+// Booster, macro e VRP: se o DXF já tem a peça (bloco "especial") a menos de 30 m, usa a do
+// DXF e só dá o nome; senão a peça é inserida no tubo mais perto.
+function setor_insercoesElems(features, elems) {
+  const esp = [];
+  features.forEach(ft => { if (ehFeatureConexao(ft)) { const op = setor_tipoOperavel(ft.properties); if (op === 'booster' || op === 'macro' || op === 'vrp') esp.push({ op, ll: [ft.geometry.coordinates[1], ft.geometry.coordinates[0]] }); } });
+  const ins = [];
+  elems.forEach(e => {
+    if (!SETOR_RAIO_INS[e.tipo]) return;
+    if (e.cal.ignorar) { e.estado = 'ignorado'; return; }
+    let best = null;
+    esp.forEach(p => { if (p.op !== e.tipo || p.usado) return; const d = setor_distM(p.ll, [e.lat, e.lng]); if (d <= 30 && (!best || d < best.d)) best = { p, d }; });
+    if (best) { best.p.usado = true; e.vinculo = best.p.ll; e.estado = 'dxf'; e.dist = best.d; return; }
+    ins.push({ elem: e, operavel: e.tipo, lat: e.lat, lng: e.lng, raio: SETOR_RAIO_INS[e.tipo],
+      props: { _setorOp: e.tipo, tipo: e.nome, codigo: e.cod || '', DN: e.dn || '', _elemId: e.id } });
+  });
+  return ins;
+}
+// Depois do grafo: liga cada elemento à sua peça / aos tubos e calcula os papéis dos lados
+function setor_prepararElems() {
+  const st = setor_st(), G = st.G; if (!st.elems) st.elems = [];
+  (G.insercoes || []).forEach(i => { i.elem.dist = i.dist; if (!i.inserido) i.elem.estado = 'longe'; });
+  G.valvulas.forEach(v => { if (v.elem) { v.elem.valv = v.id; if (!v.elem.estado) { v.elem.estado = 'inserido'; } } });
+  st.elems.forEach(e => {
+    if (e.estado === 'dxf' && e.vinculo && e.valv == null) {
+      const v = G.valvulas.find(x => !x.elem && Math.abs(x.ll[0] - e.vinculo[0]) < 1e-7 && Math.abs(x.ll[1] - e.vinculo[1]) < 1e-7);
+      if (v) { v.elem = e; e.valv = v.id; const r = st.doc.calib['e_' + e.id]; if (r) { if (r.normal) v.normal = r.normal; if (r.sentido) v.sentidoManual = r.sentido; v.calibSit = r.sit || ''; } }
+    }
+    if (e.tipo === 'reservatorio' || e.tipo === 'eta') {
+      if (e.cal.ignorar) { e.estado = 'ignorado'; e.lados = []; return; }
+      e.lados = setor_ladosOrigem(e);
+      e.estado = e.lados.length ? (e.lados[0].longe ? 'longe_ligado' : 'ligado') : 'longe';
+      setor_papeisElem(e);
+    }
+  });
+  // Elemento sem tubo a menos de 300 m não é deste município
+  st.elems = st.elems.filter(e => !(e.estado === 'longe' && (e.dist == null || e.dist > 300) && !(e.lados && e.lados.length)));
+}
+function setor_ladosOrigem(e) {
+  const G = setor_st().G; const xy = G.proj([e.lng, e.lat]);
+  // Só pontas livres (que não encostam em outro tubo nem em peça): é onde o tubo chega no
+  // reservatório. Sem nenhuma livre perto, fica a ponta mais perto.
+  const porG = new Map();
+  G.vizinhos(xy, SETOR_RAIO_LADO_RES).forEach(([k, o, d]) => {
+    if (k !== 'e' || o.liga > 0) return;
+    const g = G.tubos[o.tubo].g, a = porG.get(g);
+    if (!a || d < a.d) porG.set(g, { g, ll: o.ll, d, dn: G.tubos[o.tubo].dn });
+  });
+  let lados = [...porG.values()].sort((a, b) => a.d - b.d);
+  if (!lados.length) { const r = setor_grupoMaisProximo(G, e.lat, e.lng); if (r) lados = [{ g: r.g, ll: r.ll, d: r.d, longe: true, dn: null }]; }
+  return lados;
+}
+function setor_papeisElem(e) {
+  e.papeis = (e.lados || []).map(l => setor_papelDoLado(e.cal.sentido, l.ll) || 'S');
+}
+
+// ---- Edição dos lados (booster e reservatório/ETA) ----
+const SETOR_LETRAS = 'ABCDEFGHIJ';
+function setor_ladosAtuais(kind, id) {
+  const st = setor_st();
+  if (kind === 'v') {
+    const v = st.G.pecas[id], o = st.G.orient && st.G.orient.get(v.id);
+    return { lados: v.ladosInfo, papeis: v.ladosInfo.map((l, i) => (o && o.papel[i]) || '?') };
+  }
+  const e = st.elems.find(x => x.id === id);
+  return { lados: e.lados || [], papeis: e.papeis || [] };
+}
+function setor_definirPapel(kind, id, i, papel) {
+  const st = setor_st();
+  if (kind === 'v') {
+    const v = st.G.pecas[id];
+    const atual = setor_ladosAtuais('v', id).papeis;
+    // Com dois lados, entrada de um = saída do outro (e vice-versa), a não ser que o outro esteja fechado
+    const outro = (j) => { const a = atual[j] === '?' ? (j === 0 ? 'E' : 'S') : atual[j];
+      if (v.ladosInfo.length === 2 && a !== 'F' && (papel === 'E' || papel === 'S')) return papel === 'E' ? 'S' : 'E';
+      return a; };
+    const sentido = papel === 'auto' ? null : v.ladosInfo.map((l, j) => ({ ll: [+l.ll[0].toFixed(7), +l.ll[1].toFixed(7)], papel: j === i ? papel : outro(j) }));
+    v.sentidoManual = sentido || undefined;
+    setor_calibGravar(setor_calibChaveValv(v, true), { sentido }, setor_calibBaseValv(v));
+    setor_recalcular(false);
+    setor_popupValv(v);
+  } else {
+    const e = st.elems.find(x => x.id === id); if (!e) return;
+    const sentido = e.lados.map((l, j) => ({ ll: [+l.ll[0].toFixed(7), +l.ll[1].toFixed(7)], papel: j === i ? papel : e.papeis[j] }));
+    e.cal = Object.assign({}, e.cal, { sentido });
+    setor_calibGravar('e_' + e.id, { sentido }, { tipo: e.tipo, nome: e.nome });
+    setor_papeisElem(e);
+    setor_recalcular(false);
+    setor_popupElem(e.id);
+  }
+}
+function setor_ciclarPapel(kind, id, i) {
+  const { papeis } = setor_ladosAtuais(kind, id);
+  const ordem = kind === 'v' ? ['E', 'S', 'F'] : ['S', 'ES', 'E', 'N'];
+  const p = papeis[i]; const k = ordem.indexOf(p);
+  setor_definirPapel(kind, id, i, ordem[(k + 1) % ordem.length]);
+}
+function setor_desenharLados() {
+  const st = setor_st(); if (!st.camadas) return;
+  if (!st.camadas.lados) st.camadas.lados = L.layerGroup().addTo(mapSetor);
+  const lg = st.camadas.lados; lg.clearLayers();
+  const sel = st.ladosSel; if (!sel || !st.G) return;
+  let centro, lados, papeis;
+  if (sel.kind === 'v') { const v = st.G.pecas[sel.id]; if (!v) return; centro = v.ll; ({ lados, papeis } = setor_ladosAtuais('v', sel.id)); }
+  else { const e = st.elems.find(x => x.id === sel.id); if (!e) return; centro = [e.lat, e.lng]; ({ lados, papeis } = setor_ladosAtuais('e', sel.id)); }
+  lados.forEach((l, i) => {
+    const cor = SETOR_COR_PAPEL[papeis[i]] || '#868e96';
+    // marca um pouco para fora do elemento, na direção do tubo
+    const d = setor_distM(centro, l.ll) || 1, f = Math.max(1, 14 / d);
+    const pos = [centro[0] + (l.ll[0] - centro[0]) * f, centro[1] + (l.ll[1] - centro[1]) * f];
+    lg.addLayer(L.polyline([centro, pos], { pane: 'paneSetorValv', renderer: st.rendMarcas, interactive: false, color: cor, weight: 3 }));
+    lg.addLayer(L.marker(pos, { pane: 'paneSetorValv', keyboard: false, icon: L.divIcon({ className: '', iconSize: [22, 22], iconAnchor: [11, 11],
+      html: '<div style="width:22px;height:22px;border-radius:50%;background:' + cor + ';border:2px solid #fff;color:#fff;font:700 11px/18px sans-serif;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.4)">' + SETOR_LETRAS[i] + '</div>' }) })
+      .on('click', (ev) => { L.DomEvent.stopPropagation(ev); setor_ciclarPapel(sel.kind, sel.id, i); }));
+  });
+}
+function setor_htmlLados(kind, id) {
+  const { lados, papeis } = setor_ladosAtuais(kind, id);
+  if (!lados.length) return '<div style="font-size:11.5px;color:var(--red);margin-top:4px">Nenhum tubo ligado.</div>';
+  const op = kind === 'v' ? SETOR_PAPEL_BOOSTER : SETOR_PAPEL_RES;
+  return '<table style="width:100%;font-size:11.5px;margin-top:4px;border-collapse:collapse">' + lados.map((l, i) =>
+    '<tr><td style="padding:2px 0"><b style="display:inline-block;width:18px;height:18px;border-radius:50%;background:' + (SETOR_COR_PAPEL[papeis[i]] || '#868e96') + ';color:#fff;text-align:center;line-height:18px;font-size:10.5px">' + SETOR_LETRAS[i] + '</b>' +
+    (l.dn ? ' DN ' + l.dn : '') + ' <small style="color:var(--text3)">trecho ' + formatarExtensao(setor_st().G.kmGrupo[l.g]) + (kind === 'e' && l.d != null ? ' · a ' + Math.round(l.d) + ' m' : '') + '</small></td>' +
+    '<td style="text-align:right"><select onchange="setor_definirPapel(\'' + kind + '\',' + (kind === 'v' ? id : '\'' + id + '\'') + ',' + i + ',this.value)" style="font-size:11px;padding:1px 3px">' +
+    (papeis[i] === '?' ? '<option value="?" selected>— indefinido —</option>' : '') +
+    Object.entries(op).map(([k, n]) => '<option value="' + k + '"' + (papeis[i] === k ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></td></tr>').join('') + '</table>' +
+    '<div style="font-size:10.5px;color:var(--text3)">As letras aparecem no mapa. Clique na letra (ou no tubo) para trocar.</div>';
+}
+function setor_popupElem(eid) {
+  const st = setor_st(); const e = st.elems.find(x => x.id === eid); if (!e) return;
+  st.ladosSel = { kind: 'e', id: eid };
+  const origem = e.tipo === 'reservatorio' || e.tipo === 'eta';
+  let h = '<div style="min-width:240px"><b>' + escHtml(e.nome) + '</b><br><small>' + SETOR_ROTULO_ELEM[e.tipo] + (e.sub ? ' · ' + escHtml(e.sub) : '') + (e.cod ? ' · ' + escHtml(e.cod) : '') + '</small>' +
+    (e.obs ? '<br><small style="color:var(--text2)">' + escHtml(e.obs) + '</small>' : '') +
+    '<br><small style="color:var(--text3)">' + e.lat.toFixed(6) + ', ' + e.lng.toFixed(6) + ' · ' + escHtml(SETOR_NOME_FONTE[e.fonte] || e.fonte) + '</small>';
+  if (e.estado === 'ignorado') h += '<div style="color:var(--text2);margin-top:4px">Ignorado na rede.</div>';
+  else if (origem) {
+    h += '<div style="margin-top:6px;font-size:12px"><b>Tubos ligados</b>' + (e.lados.length && e.lados[0].longe ? ' <small style="color:var(--amber)">(nenhuma ponta de tubo livre a menos de ' + SETOR_RAIO_LADO_RES + ' m; ligado à ponta mais perto)</small>' : '') + '</div>' + setor_htmlLados('e', eid) +
+      '<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin-top:6px;cursor:pointer"><input type="checkbox"' + (e.cal.confirmado ? ' checked' : '') + ' onchange="setor_confirmarElem(\'' + eid + '\',this.checked)"> Sentido conferido (entrada/saída)</label>';
+  } else if (e.estado === 'longe') h += '<div style="color:var(--amber);margin-top:4px">Longe da rede (' + (e.dist != null ? Math.round(e.dist) + ' m' : '?') + ') — não entrou no cálculo.</div>';
+  h += '<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin-top:4px;cursor:pointer"><input type="checkbox"' + (e.cal.ignorar ? ' checked' : '') + ' onchange="setor_ignorarElem(\'' + eid + '\',this.checked)"> Ignorar na rede</label></div>';
+  L.popup({ offset: [0, -8], autoPan: true }).setLatLng([e.lat, e.lng]).setContent(h).openOn(mapSetor);
+  setor_desenharLados();
+}
+function setor_confirmarElem(eid, ok) {
+  const st = setor_st(); const e = st.elems.find(x => x.id === eid); if (!e) return;
+  e.cal = Object.assign({}, e.cal, { confirmado: !!ok });
+  setor_calibGravar('e_' + eid, { confirmado: !!ok }, { tipo: e.tipo, nome: e.nome });
+  setor_render();
+}
+async function setor_ignorarElem(eid, ok) {
+  const st = setor_st(); const e = st.elems.find(x => x.id === eid); if (!e) return;
+  setor_calibGravar('e_' + eid, { ignorar: !!ok }, { tipo: e.tipo, nome: e.nome });
+  mapSetor.closePopup();
+  await setor_montar();
+}
+function setor_iconeElem(e) {
+  const cor = e.estado === 'ignorado' ? '#adb5bd' : e.tipo === 'eta' ? '#0b7285' : '#1864ab';
+  const ic = e.tipo === 'eta' ? 'building-factory-2' : 'droplet-filled';
+  const aviso = (e.tipo === 'reservatorio' && e.estado !== 'ignorado' && !e.cal.confirmado) ? '<span style="position:absolute;top:-5px;right:-5px;width:11px;height:11px;border-radius:50%;background:#f08c00;border:1.5px solid #fff"></span>' : '';
+  return L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 13],
+    html: '<div style="position:relative;width:26px;height:26px;border-radius:6px;background:' + cor + ';border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);color:#fff;display:flex;align-items:center;justify-content:center"><i class="ti ti-' + ic + '" style="font-size:14px"></i>' + aviso + '</div>' });
+}
+function setor_desenharElems() {
+  const st = setor_st(); if (!st.camadas) return;
+  if (!st.camadas.elems) st.camadas.elems = L.layerGroup().addTo(mapSetor);
+  const lg = st.camadas.elems; lg.clearLayers();
+  (st.elems || []).forEach(e => {
+    const origem = e.tipo === 'reservatorio' || e.tipo === 'eta';
+    if (!origem && e.estado !== 'longe' && e.estado !== 'ignorado') return; // booster/macro/VRP na rede: o ícone é o da peça
+    if (origem && e.lados && e.estado !== 'ignorado') e.lados.forEach((l, i) => {
+      const p = (e.papeis || [])[i];
+      lg.addLayer(L.polyline([[e.lat, e.lng], l.ll], { pane: 'paneSetorRede', renderer: st.rendRede, interactive: false, color: SETOR_COR_PAPEL[p] || '#868e96', weight: 2.5, dashArray: p === 'N' ? '2 5' : '5 4' }));
+    });
+    const mk = origem ? L.marker([e.lat, e.lng], { pane: 'paneSetorValv', keyboard: false, icon: setor_iconeElem(e) })
+      : L.circleMarker([e.lat, e.lng], { pane: 'paneSetorValv', renderer: st.rendMarcas, radius: 7, color: '#868e96', weight: 2, fillColor: '#fff', fillOpacity: 1, dashArray: '2 2' });
+    mk.bindTooltip(escHtml(e.nome) + (e.estado === 'longe' ? ' — longe da rede' : e.estado === 'ignorado' ? ' — ignorado' : ''), { direction: 'top' });
+    mk.on('click', (ev) => { L.DomEvent.stopPropagation(ev); setor_popupElem(e.id); });
+    lg.addLayer(mk);
+  });
+}
+function setor_situacaoElem(e) {
+  const st = setor_st();
+  if (e.estado === 'ignorado') return { t: 'ignorado', c: 'var(--text3)' };
+  if (e.estado === 'longe') return { t: 'longe da rede' + (e.dist != null ? ' (' + Math.round(e.dist) + ' m)' : ''), c: 'var(--amber)' };
+  if (e.tipo === 'reservatorio' || e.tipo === 'eta') {
+    const nS = (e.papeis || []).filter(p => p === 'S' || p === 'ES').length;
+    const base = e.lados.length + ' tubo(s) · ' + nS + ' saída(s)';
+    if (!nS) return { t: base + ' — não abastece', c: 'var(--red)' };
+    return e.cal.confirmado ? { t: base + ' · conferido', c: 'var(--green)' } : { t: base + ' · sentido a confirmar', c: 'var(--amber)' };
+  }
+  const v = e.valv != null ? st.G.pecas[e.valv] : null;
+  if (!v) return { t: '—', c: 'var(--text3)' };
+  const onde = e.estado === 'dxf' ? 'peça do DXF' : 'inserido a ' + Math.round(e.dist || 0) + ' m do tubo';
+  if (e.tipo !== 'booster') return { t: onde, c: 'var(--text2)' };
+  const o = st.G.orient && st.G.orient.get(v.id);
+  if (!o) return { t: onde, c: 'var(--text2)' };
+  if (o.alerta === 'recirculacao') return { t: '⚠ água chega pelos dois lados — definir o sentido', c: 'var(--red)' };
+  if (o.alerta === 'sem_agua') return { t: 'sem água chegando — sentido indefinido', c: 'var(--amber)' };
+  if (o.alerta === 'sem_entrada') return { t: '⚠ sem lado de entrada', c: 'var(--red)' };
+  if (o.alerta === 'desligado') return { t: 'desligado no normal', c: 'var(--text2)' };
+  if (o.alerta === 'um_lado') return { t: '⚠ ligado a um trecho só — não separa a rede (confira a posição)', c: 'var(--red)' };
+  const ent = Object.keys(o.papel).filter(i => o.papel[i] === 'E').map(i => SETOR_LETRAS[i]).join(', ');
+  return { t: (o.modo === 'manual' ? 'sentido do cadastro' : 'sentido automático') + ' · entrada ' + ent, c: o.modo === 'manual' ? 'var(--green)' : 'var(--text2)' };
+}
+function setor_focarElem(eid) {
+  const st = setor_st(); const e = st.elems.find(x => x.id === eid); if (!e) return;
+  mapSetor.setView([e.lat, e.lng], 18);
+  if (e.valv != null && (e.tipo === 'booster' || e.tipo === 'macro' || e.tipo === 'vrp')) setor_popupValv(st.G.pecas[e.valv]);
+  else setor_popupElem(eid);
+}
+function setor_elemCardHTML() {
+  const st = setor_st(); const els = st.elems || [];
+  const arq = (st.elemDoc && st.elemDoc.arquivos) || {};
+  const cont = {}; els.forEach(e => { cont[e.tipo] = (cont[e.tipo] || 0) + 1; });
+  let h = '<div class="card" style="padding:10px 12px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><b style="font-size:12.5px"><i class="ti ti-building-factory"></i> Elementos da rede</b>' +
+    '<button class="btn sm" onclick="setor_importarElementos()"><i class="ti ti-file-import"></i> Importar planilhas</button></div>' +
+    '<div style="font-size:10.5px;color:var(--text3);margin-top:3px">CSV do SA (ETA, reservatório, elevatória) e Gestão de Ativos (macro e VRP). Pode escolher vários de uma vez.</div>';
+  if (st.relImport && st.relImport.length) h += '<div style="font-size:11px;margin-top:5px;padding:5px 7px;background:var(--bg2);border-radius:5px;line-height:1.5">' + st.relImport.join('<br>') + '</div>';
+  const fontes = Object.entries(arq);
+  if (fontes.length) h += '<details style="margin-top:4px"><summary style="font-size:11px;cursor:pointer;color:var(--text2)">Arquivos importados (' + fontes.length + ')</summary>' + fontes.map(([f, a]) =>
+    '<div style="font-size:10.5px;color:var(--text2)">' + escHtml(SETOR_NOME_FONTE[f] || f) + ': ' + escHtml(a.nome) + ' · ' + a.n + ' · ' + new Date(a.em).toLocaleDateString('pt-BR') + '</div>').join('') + '</details>';
+  if (!els.length) return h + '<div style="font-size:11.5px;color:var(--text3);margin-top:6px">Nenhum elemento importado perto desta rede.</div></div>';
+  h += '<div style="font-size:11.5px;margin-top:6px">' + Object.entries(cont).map(([t, n]) => n + ' ' + SETOR_ROTULO_ELEM[t].toLowerCase() + (n > 1 ? (t === 'vrp' ? 's' : t === 'macro' ? 'es' : 's') : '')).join(' · ') + '</div>';
+  const ordem = { reservatorio: 0, eta: 1, booster: 2, vrp: 3, macro: 4 };
+  const linhas = els.map(e => ({ e, s: setor_situacaoElem(e) }));
+  const peso = (x) => (/⚠/.test(x.s.t) ? 0 : /confirmar|indefinido|longe|não abastece/.test(x.s.t) ? 1 : 2);
+  linhas.sort((a, b) => peso(a) - peso(b) || ordem[a.e.tipo] - ordem[b.e.tipo] || a.e.nome.localeCompare(b.e.nome, 'pt-BR'));
+  h += '<div style="max-height:230px;overflow-y:auto;margin-top:4px">' + linhas.map(({ e, s }) =>
+    '<div style="display:flex;gap:6px;align-items:center;border-top:1px solid var(--border);padding:4px 0;font-size:11.5px">' +
+    '<i class="ti ti-' + (e.tipo === 'reservatorio' ? 'droplet-filled' : e.tipo === 'eta' ? 'building-factory-2' : e.tipo === 'booster' ? 'engine' : e.tipo === 'vrp' ? 'gauge' : 'chart-line') + '" style="color:var(--text2)"></i>' +
+    '<div style="flex:1;min-width:0"><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + escHtml(e.nome) + (e.sub ? ' <small style="color:var(--text3)">' + escHtml(e.sub) + '</small>' : '') + '</div><div style="font-size:10.5px;color:' + s.c + '">' + escHtml(s.t) + '</div></div>' +
+    '<button class="btn sm" title="Ver no mapa" onclick="setor_focarElem(\'' + e.id + '\')"><i class="ti ti-focus-2"></i></button></div>').join('') + '</div></div>';
+  return h;
+}
+function setor_calibCardHTML() {
+  const st = setor_st(); const rel = st.calibRel || { total: 0, semPar: [], mudaram: [], campo: 0 };
+  const banco = st.banco === 'ok' ? '<span style="color:var(--green)"><i class="ti ti-cloud-check"></i> Guardado no banco (vale em qualquer computador)</span>'
+    : st.banco === 'regra' ? '<span style="color:var(--amber)"><i class="ti ti-cloud-off"></i> Guardado só neste computador: falta publicar a regra da coleção "setorizacao" no Firebase Console</span>'
+    : st.banco === 'erro' ? '<span style="color:var(--amber)"><i class="ti ti-cloud-off"></i> Guardado só neste computador (erro do banco: ' + escHtml(st.bancoErro) + ')</span>' : '';
+  let h = '<div class="card" style="padding:10px 12px;margin-bottom:10px;' + (rel.semPar.length ? 'border-left:4px solid var(--amber)' : '') + '"><b style="font-size:12.5px"><i class="ti ti-adjustments-check"></i> Cadastro operacional (ajustes)</b>' +
+    '<div style="font-size:11.5px;margin-top:4px">' + rel.total + ' ajuste(s) neste município' + (rel.campo ? ' · ' + rel.campo + ' conferido(s) em campo' : '') + '</div>' +
+    '<div style="font-size:10.5px;margin-top:2px">' + banco + (st.gravando ? ' <span style="color:var(--text3)">gravando…</span>' : '') + '</div>' +
+    '<div style="font-size:10.5px;color:var(--text3);margin-top:2px">Situação normal dos registros, sentido de booster e reservatório. Ao subir um DXF novo, cada ajuste volta para a peça que estiver a até ' + SETOR_RAIO_CALIB + ' m.</div>';
+  if (rel.mudaram.length) h += '<details style="margin-top:6px" open><summary style="font-size:11.5px;cursor:pointer;color:var(--amber)">Peça mudou no DXF novo (' + rel.mudaram.length + ')</summary>' + rel.mudaram.map(m => {
+    const v = st.G.pecas[m.vid];
+    return '<div style="font-size:11px;display:flex;gap:4px;align-items:center;padding:2px 0"><span style="flex:1">' + escHtml(m.antes || '—') + ' → <b>' + escHtml(m.depois || '—') + '</b> <small style="color:var(--text3)">(' + m.d.toFixed(1) + ' m)</small></span>' +
+      '<button class="btn sm" title="Ver" onclick="setor_irPara(' + v.ll[0] + ',' + v.ll[1] + ')"><i class="ti ti-focus-2"></i></button><button class="btn sm" title="Está certo" onclick="setor_calibAceitarMudanca(\'' + m.k + '\')"><i class="ti ti-check"></i></button></div>';
+  }).join('') + '</details>';
+  if (rel.semPar.length) h += '<details style="margin-top:6px" open><summary style="font-size:11.5px;cursor:pointer;color:var(--red)">Ajuste sem peça na rede atual (' + rel.semPar.length + ')</summary>' +
+    '<div style="font-size:10.5px;color:var(--text3)">A peça sumiu ou andou mais de ' + SETOR_RAIO_CALIB + ' m. O ajuste não foi apagado.</div>' + rel.semPar.map(k => {
+    const r = st.doc.calib[k];
+    const desc = (SETOR_ROTULO_OP[r.tipo] || r.tipo) + (r.dn ? ' DN ' + r.dn : '') + (r.normal ? ' · normal ' + (r.normal === 'F' ? 'fechado' : 'aberto') : '') + (r.sentido ? ' · sentido' : '');
+    return '<div style="font-size:11px;display:flex;gap:4px;align-items:center;padding:2px 0"><span style="flex:1">' + escHtml(desc) + '</span>' +
+      '<button class="btn sm" title="Ver onde estava" onclick="setor_irPara(' + r.ll[0] + ',' + r.ll[1] + ')"><i class="ti ti-focus-2"></i></button>' +
+      '<button class="btn sm" title="Passar para a peça mais perto (até 15 m)" onclick="setor_calibReligar(\'' + k + '\')"><i class="ti ti-link"></i></button>' +
+      '<button class="btn sm" title="Descartar" onclick="setor_calibDescartar(\'' + k + '\')"><i class="ti ti-trash"></i></button></div>';
+  }).join('') + '</details>';
+  return h + '</div>';
+}
+function setor_txtSentido(o) {
+  if (!o) return '';
+  const al = { recirculacao: '⚠ a água chega pelos dois lados (recirculação?) — defina o sentido', sem_agua: 'sem água chegando — sentido indefinido', desligado: 'desligado no normal',
+    sem_entrada: '⚠ nenhum lado de entrada', um_lado: '⚠ ligado a um trecho só — não separa a rede; confira a posição' }[o.alerta];
+  const modo = o.modo === 'manual' ? 'do cadastro' : 'automático (pelo caminho da água)';
+  return al ? modo + '<br><span style="color:var(--amber)">' + al + '</span>' : modo;
+}
+function setor_nomesOrigens(c) { return [...new Set(c.origens.map(o => o.nome))]; }
+
 function setor_listaValvHTML(ids, vazio) {
   const st = setor_st();
   if (!ids.length) return '<div style="font-size:11.5px;color:var(--text3)">' + vazio + '</div>';
   return '<table class="data-table" style="width:100%;font-size:11.5px"><tbody>' + ids.map(id => {
     const v = st.G.pecas[id], ab = setor_estadoValv(v) === 'A';
-    return '<tr><td><i class="ti ti-' + (ab ? 'lock-open' : 'lock') + '" style="color:' + (ab ? 'var(--green)' : 'var(--red)') + '"></i> ' + SETOR_ROTULO_OP[v.operavel] + (v.props.DN ? ' DN ' + escHtml(v.props.DN) : '') +
+    return '<tr><td><i class="ti ti-' + (ab ? 'lock-open' : 'lock') + '" style="color:' + (ab ? 'var(--green)' : 'var(--red)') + '"></i> ' + (v.elem ? escHtml(v.elem.nome) : SETOR_ROTULO_OP[v.operavel] + (v.props.DN ? ' DN ' + escHtml(v.props.DN) : '')) + (v.normal ? ' <small style="color:var(--blue)" title="situação normal ajustada no cadastro">N' + v.normal + '</small>' : '') +
       '<br><small style="color:var(--text3)">' + v.ll[0].toFixed(6) + ', ' + v.ll[1].toFixed(6) + '</small></td>' +
       '<td style="text-align:right;white-space:nowrap"><button class="btn sm" title="Ver no mapa" onclick="setor_irPara(' + v.ll[0] + ',' + v.ll[1] + ')"><i class="ti ti-focus-2"></i></button> ' +
       '<button class="btn sm" title="' + (ab ? 'Fechar' : 'Abrir') + '" onclick="setor_alternarValv(' + v.id + ')"><i class="ti ti-' + (ab ? 'lock' : 'lock-open') + '"></i></button></td></tr>';
@@ -17160,8 +17976,8 @@ function setor_render() {
   const comAgua = R.comps.filter(c => c.situacao === 'agua').reduce((s, c) => s + c.km, 0);
   const kmFech = R.comps.filter(c => c.situacao === 'fechamento').reduce((s, c) => s + c.km, 0);
   const kmCad = R.comps.filter(c => c.situacao === 'cadastro').reduce((s, c) => s + c.km, 0);
-  const fechados = G.valvulas.filter(v => setor_estadoValv(v) === 'F' && v.operavel !== 'descarga').length;
-  const descAbertas = G.valvulas.filter(v => v.operavel === 'descarga' && setor_estadoValv(v) === 'A').length;
+  const fechados = G.valvulas.filter(v => setor_estadoValv(v) === 'F' && setor_estadoPadrao(v) === 'A').length;
+  const descAbertas = G.valvulas.filter(v => setor_estadoValv(v) === 'A' && setor_estadoPadrao(v) === 'F').length;
   const contaOp = {}; G.valvulas.forEach(v => { contaOp[v.operavel] = (contaOp[v.operavel] || 0) + 1; });
   document.getElementById('setor-resumo').innerHTML =
     '<div style="font-size:12px;line-height:1.6">' + G.tubos.length.toLocaleString('pt-BR') + ' trechos · ' + formatarExtensao(totKm) + ' · ' + G.pecas.length.toLocaleString('pt-BR') + ' peças<br>' +
@@ -17198,9 +18014,11 @@ function setor_render() {
       '<button class="btn sm" title="Ver no mapa" onclick="setor_irPara(' + o.lat + ',' + o.lng + ',17)"><i class="ti ti-focus-2"></i></button><button class="btn sm" title="Remover" onclick="setor_removerOrigem(' + i + ')"><i class="ti ti-trash"></i></button></div>' +
       '<select onchange="setor_editarOrigem(' + i + ',\'tipo\',this.value)" style="margin-top:4px;width:100%;padding:3px 6px;font-size:11.5px;border:1px solid var(--border);border-radius:4px;background:var(--bg);color:var(--text)">' +
       Object.entries(SETOR_TIPOS_ORIGEM).map(([k, n]) => '<option value="' + k + '"' + (o.tipo === k ? ' selected' : '') + '>' + n + '</option>').join('') + '</select>' +
-      '<div style="color:' + (o.g >= 0 ? 'var(--text3)' : 'var(--red)') + ';margin-top:2px">' + (o.g >= 0 ? 'Ligada à rede a ' + Math.round(o.dist) + ' m' : 'Sem tubo a menos de ' + G.tol.rOrigem + ' m — mova a origem') + '</div></div>';
+      '<div style="color:' + (o.substituida ? 'var(--amber)' : o.g >= 0 ? 'var(--text3)' : 'var(--red)') + ';margin-top:2px">' + (o.substituida ? 'Não conta: o reservatório/ETA importado "' + escHtml(o.substituida) + '" está no mesmo lugar. Pode remover esta.' : o.g >= 0 ? 'Ligada à rede a ' + Math.round(o.dist) + ' m' : 'Sem tubo a menos de ' + G.tol.rOrigem + ' m — mova a origem') + '</div></div>';
   });
-  h += '</div>';
+  h += '<div style="font-size:10.5px;color:var(--text3);margin-top:4px">Reservatórios e ETAs importados entram sozinhos (card Elementos). Aqui ficam as entradas de outro sistema e o que não estiver na planilha.</div></div>';
+  h += setor_elemCardHTML();
+  h += setor_calibCardHTML();
 
   // Setor selecionado
   if (st.sel != null && R.comps[st.sel]) {
@@ -17211,8 +18029,8 @@ function setor_render() {
     const descargas = internas.concat(fronteira).filter(id => G.pecas[id].operavel === 'descarga');
     h += '<div class="card" style="padding:10px 12px;margin-bottom:10px;border-left:4px solid ' + c.cor + '">' +
       '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:12.5px">Setor ' + (c.id + 1) + '</b><button class="btn sm" onclick="setor_selecionarSetor(' + c.id + ')" title="Tirar seleção"><i class="ti ti-x"></i></button></div>' +
-      '<div style="font-size:12px;margin:4px 0">' + (c.origens.length ? '<span style="color:var(--green)"><i class="ti ti-droplet"></i> ' + c.origens.map(o => escHtml(o.nome)).join(' + ') + '</span>' : c.situacao === 'fechamento' ? '<b style="color:var(--red)"><i class="ti ti-droplet-off"></i> Sem abastecimento pelo fechamento</b>' : '<b style="color:var(--text2)"><i class="ti ti-droplet-off"></i> Sem origem (cadastro ou origem não marcada)</b>') +
-      (c.origens.length > 1 ? '<br><small style="color:var(--amber)">Setor alimentado por mais de uma origem</small>' : '') + '</div>' +
+      '<div style="font-size:12px;margin:4px 0">' + (c.origens.length ? '<span style="color:var(--green)"><i class="ti ti-droplet"></i> ' + setor_nomesOrigens(c).map(escHtml).join(' + ') + '</span>' : c.situacao === 'fechamento' ? '<b style="color:var(--red)"><i class="ti ti-droplet-off"></i> Sem abastecimento pelo fechamento</b>' : '<b style="color:var(--text2)"><i class="ti ti-droplet-off"></i> Sem origem (cadastro ou origem não marcada)</b>') +
+      (setor_nomesOrigens(c).length > 1 ? '<br><small style="color:var(--amber)">Setor alimentado por mais de uma origem</small>' : '') + '</div>' +
       '<div style="font-size:13px"><b>' + formatarExtensao(c.km) + '</b> de rede</div>' +
       '<div style="font-size:11px;color:var(--text2);margin:2px 0 6px">' + Object.entries(porDN).sort((a, b) => (parseFloat(a[0]) || 1e9) - (parseFloat(b[0]) || 1e9)).map(([dn, m]) => 'DN ' + dn + ': ' + formatarExtensao(m)).join(' · ') + '</div>' +
       '<b style="font-size:11.5px">Registros fechados na fronteira (' + fronteira.length + ')</b>' + setor_listaValvHTML(fronteira, 'Nenhum — o setor é limitado só pelo fim da rede.') +
@@ -17235,12 +18053,12 @@ function setor_render() {
     '<div style="max-height:220px;overflow-y:auto;margin-top:4px">' + comps.map(c =>
       '<div onclick="setor_selecionarSetor(' + c.id + ')" style="display:flex;gap:6px;align-items:center;padding:4px 2px;cursor:pointer;font-size:11.5px;border-radius:4px;' + (c.id === st.sel ? 'background:var(--bg2)' : '') + '">' +
       '<i class="ti ti-' + (c.situacao === 'agua' ? 'droplet' : 'droplet-off') + '" style="color:' + (c.situacao === 'agua' ? 'var(--blue)' : c.situacao === 'fechamento' ? 'var(--red)' : 'var(--text3)') + '"></i>' +
-      '<span style="flex:1">Setor ' + (c.id + 1) + ' — ' + (c.situacao === 'agua' ? escHtml(c.origens.map(o => o.nome).join(' + ')) : c.situacao === 'fechamento' ? '<span style="color:var(--red)">sem água pelo fechamento</span>' : '<span style="color:var(--text3)">sem origem</span>') + '</span><b>' + formatarExtensao(c.km) + '</b></div>').join('') + '</div></div>';
+      '<span style="flex:1">Setor ' + (c.id + 1) + ' — ' + (c.situacao === 'agua' ? escHtml(setor_nomesOrigens(c).join(' + ')) : c.situacao === 'fechamento' ? '<span style="color:var(--red)">sem água pelo fechamento</span>' : '<span style="color:var(--text3)">sem origem</span>') + '</span><b>' + formatarExtensao(c.km) + '</b></div>').join('') + '</div></div>';
 
   // Simulação
   h += '<div class="card" style="padding:10px 12px;margin-bottom:10px"><b style="font-size:12.5px"><i class="ti ti-adjustments"></i> Simulação</b>' +
     '<div style="font-size:11.5px;margin-top:4px">' + fechados + ' registro(s) fechado(s)' + (descAbertas ? ' · ' + descAbertas + ' descarga(s) aberta(s)' : '') + ' além do padrão.</div>' +
-    '<div style="font-size:10.5px;color:var(--text3)">Fica guardado só neste computador. Não muda nada no campo.</div>' +
+    '<div style="font-size:10.5px;color:var(--text3)">A simulação fica só neste computador e não muda nada no campo. O que é situação normal vai no cadastro (clique no registro).</div>' +
     (Object.keys(st.estado).length ? '<button class="btn sm" style="margin-top:4px" onclick="setor_voltarPadrao()"><i class="ti ti-restore"></i> Voltar ao padrão</button>' : '') + '</div>';
 
   // Inconsistências

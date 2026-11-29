@@ -1,0 +1,217 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Função auxiliar: pega o papel do usuário logado, sem quebrar se o doc não existir ainda
+    function meuPapel() {
+      return exists(/databases/$(database)/documents/usuarios/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.role
+        : 'pendente';
+    }
+    // Fase 2 do multi-setor: pega o setor do usuário logado (SEPES/SEPEN/SEPEM/SEPEO),
+    // do mesmo jeito que meuPapel() pega o papel — sem quebrar se o doc ainda não existir
+    // (ex.: durante o próprio create do usuário).
+    function meuSetor() {
+      return exists(/databases/$(database)/documents/usuarios/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.setor
+        : null;
+    }
+    function estouLogado() {
+      return request.auth != null;
+    }
+    function souAdmin() {
+      return estouLogado() && meuPapel() == 'admin';
+    }
+    function souAdminOuSupervisor() {
+      return estouLogado() && (meuPapel() == 'admin' || meuPapel() == 'supervisor');
+    }
+    function naoSouPendente() {
+      return estouLogado() && meuPapel() != 'pendente';
+    }
+
+    // USUÁRIOS: cada um lê/cria/edita o próprio documento;
+    // admin pode ler e editar qualquer usuário do MESMO SETOR (para aprovar e definir
+    // papéis) — Fase 2: um admin de um setor não enxerga/edita usuário de outro setor.
+    match /usuarios/{userId} {
+      allow read: if estouLogado() && (request.auth.uid == userId || (souAdmin() && resource.data.setor == meuSetor()));
+      allow create: if estouLogado() && request.auth.uid == userId;
+      allow update: if estouLogado() && (request.auth.uid == userId || (souAdmin() && resource.data.setor == meuSetor()));
+      allow delete: if souAdmin() && resource.data.setor == meuSetor();
+    }
+
+    // CIDADES: qualquer usuário aprovado lê, só do PRÓPRIO SETOR; só admin cria/edita,
+    // também restrito ao próprio setor (Fase 2).
+    match /cidades/{cidadeId} {
+      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow create: if souAdmin() && request.resource.data.setor == meuSetor();
+      allow update, delete: if souAdmin() && resource.data.setor == meuSetor();
+    }
+
+    // EQUIPES: mesma regra de isolamento por setor que cidades.
+    match /equipes/{equipeId} {
+      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow create: if souAdmin() && request.resource.data.setor == meuSetor();
+      allow update, delete: if souAdmin() && resource.data.setor == meuSetor();
+    }
+
+    // VAZAMENTOS (leaks): qualquer usuário aprovado pode ler e criar, sempre dentro do
+    // PRÓPRIO SETOR (Fase 2). Para editar/cancelar: admin e supervisor podem sempre,
+    // dentro do setor. Um ponto ainda PENDENTE de complementação (registro rápido "cru",
+    // sem tipo definido) pode ser completado por QUALQUER usuário aprovado do mesmo setor,
+    // não só por quem criou — corrige um bug relatado: duas equipes geofonando a mesma
+    // área, uma marcava rápido e a outra ficava travada sem conseguir completar aquele
+    // ponto, tendo que criar um novo do zero. Só DEPOIS que o ponto já foi completado uma
+    // vez é que passa a valer a regra mais restrita: somente quem criou, e só dentro da
+    // janela de 24h (campo editavelAte).
+    // Além disso, QUALQUER usuário aprovado do setor pode marcar a Autorização de Serviço
+    // (AS) aberta ou o vazamento como consertado em qualquer ponto, a qualquer momento —
+    // são etapas que podem acontecer no escritório ou dias depois, separadas de quem
+    // registrou o ponto em campo, então não faz sentido restringir por autoria/prazo.
+    // affectedKeys().hasOnly([...]) garante que essa liberação vale SÓ pra alterar esses
+    // campos específicos — não abre brecha pra editar o resto do ponto.
+    match /leaks/{leakId} {
+      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow create: if naoSouPendente() && request.resource.data.setor == meuSetor();
+      allow update, delete: if resource.data.setor == meuSetor()
+        && (souAdminOuSupervisor()
+            || (naoSouPendente()
+                && (resource.data.pendenteComplementacao == true || resource.data.tipo == null))
+            || (naoSouPendente()
+                && resource.data.criadoPor == request.auth.uid
+                && resource.data.editavelAte > request.time.toMillis())
+            || (naoSouPendente()
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['osAberta','osNumero','consertado'])));
+    }
+
+    // CAMADAS (KML/GeoJSON de DMC e Redes): qualquer aprovado lê, cria e ajusta
+    // visibilidade dentro do PRÓPRIO SETOR (Fase 2). "Remover" no app é, na prática, um
+    // update marcando removida:true (nunca um delete de verdade — mantém histórico/
+    // auditoria). Quem pode marcar removida:true ou validada:true: admin/supervisor
+    // sempre; o técnico que criou pode remover SOMENTE enquanto a camada ainda não foi
+    // validada.
+    match /camadas/{camadaId} {
+      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow create: if naoSouPendente() && request.resource.data.setor == meuSetor();
+      allow update: if naoSouPendente() && resource.data.setor == meuSetor()
+        && (souAdminOuSupervisor()
+            || (resource.data.validada == false && resource.data.criadoPor == request.auth.uid));
+      allow delete: if souAdmin() && resource.data.setor == meuSetor();
+    }
+
+    // TIPOS DE VAZAMENTO e CÓDIGOS DE SERVIÇO: qualquer aprovado lê, só do próprio
+    // setor; só admin edita, também restrito ao próprio setor (Fase 2).
+    match /tiposVazamento/{tipoId} {
+      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow create: if souAdmin() && request.resource.data.setor == meuSetor();
+      allow update, delete: if souAdmin() && resource.data.setor == meuSetor();
+    }
+    match /servicos/{servicoId} {
+      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow create: if souAdmin() && request.resource.data.setor == meuSetor();
+      allow update, delete: if souAdmin() && resource.data.setor == meuSetor();
+    }
+
+    // GEOFONES: qualquer aprovado lê (necessário para pré-selecionar no registro), só do
+    // próprio setor; só admin cadastra/edita/remove, também restrito ao próprio setor
+    // (Fase 2).
+    match /geofones/{geofoneId} {
+      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow create: if souAdmin() && request.resource.data.setor == meuSetor();
+      allow update, delete: if souAdmin() && resource.data.setor == meuSetor();
+    }
+
+    // META (sequências e configurações gerais — desde a Fase 1 do multi-setor,
+    // meta/config virou um documento por setor: meta/config_SEPES, meta/config_SEPEN...).
+    // Fica como está por enquanto: o próprio nome do documento (config_SEPES, etc.) já
+    // separa um setor do outro, e meta/sequencias e meta/migracaoSetores precisam ser
+    // alcançáveis por qualquer usuário logado para o app funcionar.
+    match /meta/{metaId} {
+      allow read: if estouLogado();
+      allow write: if estouLogado();
+    }
+
+    // SETORES (Fase 1 do multi-setor): um documento por setor (SEPES/SEPEN/SEPEM/SEPEO)
+    // guardando os "recursos habilitados" daquele setor (feature flags). Qualquer
+    // aprovado lê (precisa saber o que está liberado pro próprio setor); só admin edita.
+    // Isolamento de dados em si nas 9 coleções (cidades, equipes, usuarios, leaks,
+    // camadas, tiposVazamento, servicos, geofones, campanhas): Fase 2, implementado acima.
+    match /setores/{setorId} {
+      allow read: if naoSouPendente();
+      allow write: if souAdmin();
+    }
+
+    // CAMPANHAS DE GEOFONAMENTO: qualquer aprovado lê, só do PRÓPRIO SETOR (Fase 2) —
+    // toda a equipe do setor acompanha o trajeto de todos em tempo real. Criar: o próprio
+    // usuário (execução real), OU admin/supervisor criando uma campanha PROGRAMADA (sem
+    // usuarioUid próprio ainda, só planejamento) — sempre gravando no próprio setor.
+    // Atualizar: quem criou a campanha de execução, OU admin/supervisor (encerrar
+    // campanha presa, remover programação), OU qualquer aprovado quando o documento é uma
+    // PROGRAMAÇÃO (campo "programada") — necessário pro técnico marcar 'em_andamento' ao
+    // iniciar uma campanha programada por outra pessoa (o admin que a criou) — sempre
+    // dentro do mesmo setor.
+    match /campanhas/{campanhaId} {
+      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow create: if naoSouPendente()
+        && request.resource.data.setor == meuSetor()
+        && (request.resource.data.usuarioUid == request.auth.uid || souAdminOuSupervisor());
+      allow update: if naoSouPendente() && resource.data.setor == meuSetor()
+        && (resource.data.usuarioUid == request.auth.uid
+            || souAdminOuSupervisor()
+            || resource.data.programada == true);
+      allow delete: if souAdmin() && resource.data.setor == meuSetor();
+    }
+
+    // ===== Abaixo: regras de outras frentes (Macromedição e Setorização por grafo),
+    // já publicadas no Console por outras conversas deste projeto — copiadas aqui tal
+    // como estão, só para o firestore.rules da pasta ficar fiel ao que está em produção.
+    // Nenhuma delas foi alterada nesta Fase 2 do multi-setor. =====
+
+    // Macromedição — macros, sistemas, leituras e configuração por setor; admin e supervisor do mesmo setor
+    function macroPerfil() {
+      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;
+    }
+    function macroPodeAcessar(setor) {
+      return request.auth != null
+        && macroPerfil().role in ['admin', 'supervisor']
+        && macroPerfil().get('setor', 'SEPES') == setor;
+    }
+    match /macros/{id} {
+      allow read: if macroPodeAcessar(resource.data.setor);
+      allow create, update: if macroPodeAcessar(request.resource.data.setor);
+      allow delete: if false;
+    }
+    match /sistemasAbast/{id} {
+      allow read: if macroPodeAcessar(resource.data.setor);
+      allow create, update: if macroPodeAcessar(request.resource.data.setor);
+      allow delete: if false;
+    }
+    match /leiturasMacro/{id} {
+      allow read: if macroPodeAcessar(resource.data.setor);
+      allow create, update: if macroPodeAcessar(request.resource.data.setor);
+      allow delete: if false;
+    }
+    match /macroConfig/{setorId} {
+      allow read: if macroPodeAcessar(setorId);
+      allow create, update: if macroPodeAcessar(setorId) && request.resource.data.setor == setorId;
+      allow delete: if false;
+    }
+
+    // Setorização por grafo (Fase 3) — reaproveita macroPodeAcessar() acima
+    match /setorizacao/{id} {
+      allow read: if resource == null || macroPodeAcessar(resource.data.setor);
+      allow create, update: if macroPodeAcessar(request.resource.data.setor);
+      allow delete: if false;
+    }
+
+    match /regrasVolume/{id} {
+      allow read: if macroPodeAcessar(resource.data.setor);
+      allow create, update: if macroPodeAcessar(request.resource.data.setor);
+      allow delete: if false;
+    }
+    match /volumesMensais/{id} {
+      allow read: if macroPodeAcessar(resource.data.setor);
+      allow create, update: if macroPodeAcessar(request.resource.data.setor);
+      allow delete: if false;
+    }
+  }
+}

@@ -6,7 +6,11 @@
       "**/.*",
       "**/node_modules/**",
       "README.md",
-      ".github/**"
+      ".github/**",
+      "firestore.rules"
     ]
+  },
+  "firestore": {
+    "rules": "firestore.rules"
   }
 }

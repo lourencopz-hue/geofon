@@ -9178,6 +9178,7 @@ async function buscarGeometriaBruta(item, silencioso) {
       resultado = l.geojson;
     }
     item._erroCarregamento = resultado ? null : 'Camada sem geometria salva';
+    if (resultado) normalizarConexoesGeojson(resultado); // só mexe em pontos de peça (_conexao)
     return resultado;
   } catch(e) {
     const pareceCors = /failed to fetch/i.test(e.message||'');
@@ -10417,9 +10418,10 @@ const CONEXAO_INFO = {
   cap:      { rotulo: 'Cap',      plural: 'Caps',      cor: '#f76707', raio: 0, zoomMin: 15 },
   curva:    { rotulo: 'Curva',    plural: 'Curvas',    cor: '#1c7ed6', raio: 2.6, zoomMin: 17 },
   te:       { rotulo: 'Tê',       plural: 'Tês',       cor: '#7048e8', raio: 2.6, zoomMin: 17 },
+  especial: { rotulo: 'Macro/VRP/Booster', plural: 'Macro, VRP e booster', cor: '#0b7285', raio: 0, zoomMin: 13 },
   outra:    { rotulo: 'Peça',     plural: 'Outras peças', cor: '#868e96', raio: 2.2, zoomMin: 17 }
 };
-const ORDEM_CONEXOES = ['registro', 'cap', 'curva', 'te', 'outra'];
+const ORDEM_CONEXOES = ['registro', 'cap', 'especial', 'curva', 'te', 'outra'];
 // Nomes que vêm no campo "tipo" de um KML de conexões (o exportado pelo app ou o gerado à parte)
 const TIPO_CONEXAO_POR_ROTULO = { 'registro':'registro', 'registros':'registro', 'cap':'cap', 'caps':'cap', 'curva':'curva', 'curvas':'curva', 'te':'te', 'tê':'te', 'tes':'te', 'tês':'te' };
 function tipoConexaoDXF(nomeBloco, layer, codigo) {
@@ -10429,7 +10431,49 @@ function tipoConexaoDXF(nomeBloco, layer, codigo) {
   if (/^A-/.test(b) && /^R[CO]/i.test(codigo || '')) return 'registro';
   if (SUBTIPO_OUTRA_DXF[b]) return 'outra';
   if (/CONEX/i.test(layer || '')) return 'outra';
+  if (/BOOSTER|VRP|MACRO|MACMED|REDUTORA/i.test(b + ' ' + (codigo || ''))) return 'outra'; // normalizarConexao decide o tipo
   return null; // ex.: A-TUBO (rótulo de trecho), cotas, textos
+}
+// Acerta o tipo de peças que o cadastro desenha com blocos "fora do padrão". Roda na
+// importação e também toda vez que uma rede é lida do Storage — assim as redes já
+// gravadas ficam certas sem precisar subir o arquivo de novo.
+//  - macromedidor (A-VC "MACRODN…", A-MED, MACRO1 "MACMEDELETRO…"), VRP e booster
+//    (A-BOM-BOOSTER, BOOSTERR) → categoria "especial", com _especial = macro|vrp|booster
+//  - bloco de nome errado com código de registro (ex.: "macro (2)" com RCBCDN150) → registro
+//  - variantes de bloco: "A-TE (2)", "A-TEM", "R-TE", "CADista.info - CAP/T", "CAP1"…
+const ROTULO_ESPECIAL = { macro: 'Macromedidor', vrp: 'VRP', booster: 'Booster' };
+function normalizarConexao(p) {
+  if (!p || !p._conexao) return p;
+  const b = String(p.bloco || '').toUpperCase().trim();
+  const cod = String(p.codigo || '').trim();
+  const tipo = String(p.tipo || '');
+  if (p._conexao !== 'registro' && !/^A-RD/.test(b) && /^R[CO][A-Z]/i.test(cod)) {
+    p._conexao = 'registro'; p.tipo = 'Registro'; return p;
+  }
+  if (p._conexao === 'registro') return p;
+  let esp = null;
+  if (/BOOSTER/i.test(b + ' ' + cod + ' ' + tipo) || /BOMBEAMENTO/i.test(p.material || '')) esp = 'booster';
+  else if (/VRP|REDUTORA/i.test(b + ' ' + cod + ' ' + tipo)) esp = 'vrp';
+  else if (/^MACRO|MACMED|MACROMED/i.test(cod) || /^MACRO|^A-MED\b/.test(b) || /^macromedidor$/i.test(tipo)) esp = 'macro';
+  if (esp) {
+    p._conexao = 'especial'; p._especial = esp; p.tipo = ROTULO_ESPECIAL[esp];
+    if (esp === 'macro' && /ELETRO/i.test(cod)) p.subtipo = 'eletromagnético';
+    return p;
+  }
+  if (p._conexao === 'outra') {
+    const base = b.replace(/\s*\(\d+\)/g, '').replace(/^R-/, 'A-').trim();
+    let t = BLOCOS_CONEXAO_DXF[base] || null;
+    if (!t && /^A-TE/.test(base)) t = 'te';
+    if (!t && /^A-C(22|45|90)/.test(base)) t = 'curva';
+    if (!t && (/ - CAP$/.test(b) || /^CAP\d*$/.test(b) || base === 'A-K')) t = 'cap';
+    if (!t && / - T$/.test(b)) t = 'te';
+    if (t) { p._conexao = t; p.tipo = CONEXAO_INFO[t].rotulo; }
+  }
+  return p;
+}
+function normalizarConexoesGeojson(geojson) {
+  if (geojson && Array.isArray(geojson.features)) geojson.features.forEach(ft => { if (ft && ft.properties && ft.properties._conexao) normalizarConexao(ft.properties); });
+  return geojson;
 }
 function dnDoCodigoConexao(codigo) {
   const m = String(codigo || '').match(/DN([0-9/"]+(?:x[0-9/"]+)?)/i);
@@ -10477,8 +10521,9 @@ function converterDXFParaGeoJSON(parsed, crs, atributos, escolhaLayers) {
       if (dn) props.DN = dn;
       if (at.MATERIAL) props.material = at.MATERIAL;
       if (typeof e.rotation === 'number') props.rotacao = Math.round(e.rotation * 10) / 10;
+      normalizarConexao(props);
       features.push({ type:'Feature', properties: props, geometry: { type:'Point', coordinates: c } });
-      conexoes[tipo] = (conexoes[tipo] || 0) + 1;
+      conexoes[props._conexao] = (conexoes[props._conexao] || 0) + 1;
       return;
     }
     const pts = pontosEntidadeDXF(e);
@@ -10514,7 +10559,7 @@ function converterDXFParaGeoJSON(parsed, crs, atributos, escolhaLayers) {
 // ---------------- Conexões no mapa ----------------
 const LS_CONEXOES_VIS_KEY = 'geofon_conexoes_vis';
 S.conexoesVis = (() => {
-  const padrao = { registro: true, cap: true, curva: true, te: true, outra: false };
+  const padrao = { registro: true, cap: true, especial: true, curva: true, te: true, outra: false };
   try { return { ...padrao, ...(JSON.parse(localStorage.getItem(LS_CONEXOES_VIS_KEY) || '{}')) }; } catch(e) { return padrao; }
 })();
 function ehFeatureConexao(ft) {
@@ -10565,14 +10610,23 @@ function simboloConexao(tipo, latlng, pane, props) {
     return L.marker(latlng, { pane: pane || 'paneConexoes', keyboard: false,
       icon: L.divIcon({ className: 'gf-conx-x', html: svgRegistro(info.cor, tam, rot, seta), iconSize: [tam, tam], iconAnchor: [tam / 2, tam / 2], popupAnchor: [0, -6] }) });
   }
+  if (tipo === 'especial') {
+    return L.marker(latlng, { pane: pane || 'paneConexoes', keyboard: false,
+      icon: L.divIcon({ className: 'gf-conx-x', html: htmlEspecial(props && props._especial, info.cor, 17), iconSize: [17, 17], iconAnchor: [8.5, 8.5], popupAnchor: [0, -8] }) });
+  }
   if (tipo === 'cap') {
     return L.marker(latlng, { pane: pane || 'paneConexoes', keyboard: false,
       icon: L.divIcon({ className: 'gf-conx-x', html: svgCap(info.cor, 14, rot), iconSize: [14, 14], iconAnchor: [7, 7], popupAnchor: [0, -6] }) });
   }
   return L.circleMarker(latlng, { pane: pane || 'paneConexoes', radius: info.raio, color: '#fff', weight: 1.2, fillColor: info.cor, fillOpacity: 1 });
 }
+function htmlEspecial(esp, cor, tam) {
+  const letra = esp === 'vrp' ? 'V' : esp === 'booster' ? 'B' : 'M';
+  return '<div style="width:' + tam + 'px;height:' + tam + 'px;box-sizing:border-box;border-radius:4px;background:' + cor + ';border:2px solid #fff;color:#fff;font:700 ' + Math.round(tam * 0.55) + 'px/' + (tam - 4) + 'px sans-serif;text-align:center;box-shadow:0 0 0 1px rgba(0,0,0,.3)">' + letra + '</div>';
+}
 function iconeLegendaConexao(tipo) {
   const info = CONEXAO_INFO[tipo];
+  if (tipo === 'especial') return '<span style="display:inline-flex;gap:2px;vertical-align:middle">' + htmlEspecial('macro', info.cor, 14) + htmlEspecial('vrp', info.cor, 14) + htmlEspecial('booster', info.cor, 14) + '</span>';
   if (tipo === 'registro') return svgRegistro(info.cor, 14, 0, false);
   if (tipo === 'cap') return svgCap(info.cor, 12, 0);
   const d = Math.max(6, Math.round(info.raio * 2 + 2));
@@ -10580,7 +10634,7 @@ function iconeLegendaConexao(tipo) {
 }
 function popupConexao(p, rodape) {
   // Registro com seta no CAD (A-GD/A-GDA) = registro de descarga (definido pelo Lourenço, 2026-11-27)
-  const tipo = p._conexao === 'registro' && registroComSeta(p) ? 'Registro de descarga' : (p.tipo || (CONEXAO_INFO[p._conexao] || {}).rotulo || 'Peça');
+  const tipo = (p._conexao === 'registro' && registroComSeta(p) ? 'Registro de descarga' : (p.tipo || (CONEXAO_INFO[p._conexao] || {}).rotulo || 'Peça')) + (p.subtipo ? ' ' + p.subtipo : '');
   return '<b>' + escHtml(tipo) + (p.DN ? ' DN ' + escHtml(p.DN) : '') + '</b>' +
     (p.codigo ? '<br><small>Código: ' + escHtml(p.codigo) + '</small>' : '') +
     (p.material && !/^registros?$/i.test(p.material) ? '<br><small>Material: ' + escHtml(p.material) + '</small>' : '') +
@@ -10649,7 +10703,7 @@ function alternarTipoConexao(tipo) {
 function renderFiltroConexoes() {
   const el = document.getElementById('redes-conexoes-filtro');
   if (!el) return;
-  el.innerHTML = '<div style="font-size:11px;color:var(--text2);margin-bottom:5px;font-weight:500">Peças da rede <small style="font-weight:400;color:var(--text3)">(registro e cap a partir do zoom 15; as outras só bem de perto)</small></div>' +
+  el.innerHTML = '<div style="font-size:11px;color:var(--text2);margin-bottom:5px;font-weight:500">Peças da rede <small style="font-weight:400;color:var(--text3)">(macro, VRP e booster a partir do zoom 13; registro e cap do 15; as outras só bem de perto)</small></div>' +
     '<div style="display:flex;gap:5px;flex-wrap:wrap">' +
     ORDEM_CONEXOES.map(t => '<span class="gf-conx-chip' + (S.conexoesVis[t] ? '' : ' off') + '" onclick="alternarTipoConexao(\'' + t + '\')" title="Mostrar/ocultar ' + CONEXAO_INFO[t].plural.toLowerCase() + '">' +
       iconeLegendaConexao(t) + CONEXAO_INFO[t].plural + '</span>').join('') + '</div>';
@@ -10723,7 +10777,7 @@ function atualizarPreviaDXF() {
     if (d.lg) d.mapa.removeLayer(d.lg);
     // Na prévia vão os tubos + registros e caps (as peças principais) — curvas e tês
     // de longe viram um borrão; eles aparecem no mapa do app só de perto.
-    const fts = geojson.features.filter(ft => !ehFeatureConexao(ft) || ['registro', 'cap'].includes(ft.properties._conexao));
+    const fts = geojson.features.filter(ft => !ehFeatureConexao(ft) || ['registro', 'cap', 'especial'].includes(ft.properties._conexao));
     d.lg = L.geoJSON({ type: 'FeatureCollection', features: fts }, {
       style: ft => ({ color: resolverCorFeature(ft, 'redes', null) || '#0F6E56', weight: 2.5, opacity: 0.95 }),
       pointToLayer: (ft, ll) => simboloConexao(ft.properties._conexao, ll, 'markerPane', ft.properties),
@@ -11165,7 +11219,7 @@ async function abrirPopupRede(cidadeId) {
     style: ft => ({ color: resolverCorFeature(ft, 'redes', null) || LAYER_STYLE.redes.color, weight: 2.5, opacity: 0.95 }),
     pointToLayer: (ft, ll) => ehFeatureConexao(ft) ? simboloConexao(ft.properties._conexao, ll, 'markerPane', ft.properties)
       : L.circleMarker(ll, { radius: 4, color: resolverCorFeature(ft, 'redes', null) || LAYER_STYLE.redes.color }),
-    filter: ft => !ehFeatureConexao(ft) || ['registro', 'cap'].includes(ft.properties._conexao),
+    filter: ft => !ehFeatureConexao(ft) || ['registro', 'cap', 'especial'].includes(ft.properties._conexao),
     onEachFeature: (ft, layer) => {
       const p = ft.properties || {};
       if (ehFeatureConexao(ft)) { layer.bindPopup(popupConexao(p)); return; }

@@ -16818,7 +16818,10 @@ function setor_abrirAba() {
     mapSetor.createPane('paneSetorRede').style.zIndex = 410;
     mapSetor.createPane('paneSetorValv').style.zIndex = 620;
     mapSetor.on('click', setor_cliqueMapa);
-    mapSetor.on('popupclose', () => { const st = setor_st(); if (st.ladosSel) { st.ladosSel = null; setor_desenharLados(); } });
+    // Só apaga as letras dos lados se nenhum popup ficou aberto (ao reabrir o popup depois de uma
+    // ação, o Leaflet fecha o antigo antes de abrir o novo)
+    mapSetor.on('popupclose', () => setTimeout(() => { const st = setor_st(); const pp = mapSetor._popup; if (st.ladosSel && !(pp && mapSetor.hasLayer(pp))) { st.ladosSel = null; setor_desenharLados(); } }, 0));
+    mapSetor.on('popupopen', (e) => setor_popupArrastavel(e.popup));
   }
   setTimeout(() => mapSetor.invalidateSize(), 100);
   setor_render();
@@ -18081,6 +18084,45 @@ function setor_ligarCardHTML() {
     '<b style="font-size:12.5px"><i class="ti ti-link"></i> ' + (L0.i < 0 ? 'Ligar mais um tubo' : 'Religar o lado ' + SETOR_LETRAS[L0.i]) + '</b> — ' + escHtml(nome) +
     '<div style="font-size:11.5px;margin-top:3px">Clique no mapa, no tubo da rede certa. O app liga na ponta desse tubo mais perto do elemento.</div>' +
     '<button class="btn sm" style="margin-top:6px" onclick="setor_cancelarLigar()">Cancelar</button></div>';
+}
+// Popups do mapa da Setorização podem ser arrastados pela barrinha do topo, para não cobrir o
+// ponto em análise. O deslocamento fica guardado para o mesmo ponto: quando o popup reabre
+// (depois de trocar um lado, religar etc.) ele volta para onde foi deixado.
+function setor_popupArrastavel(pp) {
+  const st = setor_st();
+  const cont = pp.getElement ? pp.getElement() : pp._container;
+  if (!cont || cont._setorArr) return;
+  cont._setorArr = true;
+  if (!document.getElementById('setor-pop-css')) {
+    const s = document.createElement('style'); s.id = 'setor-pop-css';
+    s.textContent = '.setor-pop-alca{height:14px;margin:2px 0 -6px;cursor:move;display:flex;justify-content:center;align-items:center;touch-action:none}' +
+      '.setor-pop-alca span{width:38px;height:4px;border-radius:2px;background:#adb5bd}.setor-pop-alca:hover span{background:#495057}';
+    document.head.appendChild(s);
+  }
+  const wrap = cont.querySelector('.leaflet-popup-content-wrapper'); if (!wrap) return;
+  const alca = document.createElement('div');
+  alca.className = 'setor-pop-alca'; alca.title = 'Arraste para mover'; alca.innerHTML = '<span></span>';
+  wrap.insertBefore(alca, wrap.firstChild);
+  const ll = pp.getLatLng(); const chave = ll.lat.toFixed(6) + ',' + ll.lng.toFixed(6);
+  const base = L.point(pp.options.offset || [0, 7]);
+  const aplicar = (d) => {
+    pp.options.offset = base.add(d);
+    if (d.x || d.y) pp.options.autoPan = false;
+    pp.update();
+    const tip = cont.querySelector('.leaflet-popup-tip-container'); if (tip) tip.style.visibility = (d.x || d.y) ? 'hidden' : '';
+  };
+  if (st.popDesloc && st.popDesloc.chave === chave) aplicar(st.popDesloc.d);
+  const drag = new L.Draggable(cont, alca);
+  let ini = null;
+  drag.on('dragstart', () => { ini = L.DomUtil.getPosition(cont); });
+  drag.on('dragend', () => {
+    if (!ini) return;
+    const mov = L.DomUtil.getPosition(cont).subtract(ini);
+    const d0 = st.popDesloc && st.popDesloc.chave === chave ? st.popDesloc.d : L.point(0, 0);
+    st.popDesloc = { chave, d: d0.add(mov) };
+    aplicar(st.popDesloc.d);
+  });
+  drag.enable();
 }
 function setor_nomesOrigens(c) { return [...new Set(c.origens.map(o => o.nome))]; }
 

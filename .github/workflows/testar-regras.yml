@@ -1,0 +1,31 @@
+name: Testar regras do Firestore (emulador, sem publicar nada)
+
+# Roda só em push no ramo "teste-regras". Não usa nenhum segredo e não publica
+# site nem regras: sobe o emulador do Firestore dentro da máquina do GitHub, roda
+# a bateria de casos e mostra o resultado no log.
+on:
+  push:
+    branches:
+      - teste-regras
+
+jobs:
+  testar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Instalar ferramentas de teste
+        run: npm i --no-save firebase-tools@13 @firebase/rules-unit-testing@3 firebase@10
+      - name: Regras NOVAS (devem passar em todos os casos)
+        run: npx firebase emulators:exec --only firestore --project demo-geofon "node test/regras.test.mjs"
+      - name: Regras ANTIGAS (comparação — esperado falhar nos casos das brechas)
+        continue-on-error: true
+        env:
+          REGRAS: test/regras-antigas.rules
+        run: npx firebase emulators:exec --only firestore --project demo-geofon "node test/regras.test.mjs"

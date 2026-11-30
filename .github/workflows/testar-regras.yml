@@ -22,8 +22,6 @@ jobs:
           java-version: 17
       - name: Instalar ferramentas de teste
         run: npm i --no-save firebase-tools@13 @firebase/rules-unit-testing@3 firebase@10
-      - name: Diagnóstico
-        run: npx firebase emulators:exec --only firestore --project demo-geofon "node test/diag.test.mjs"
       - name: Regras NOVAS (devem passar em todos os casos)
         run: npx firebase emulators:exec --only firestore --project demo-geofon "node test/regras.test.mjs"
       - name: Regras ANTIGAS (comparação — esperado falhar nos casos das brechas)

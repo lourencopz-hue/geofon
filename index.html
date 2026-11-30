@@ -7567,11 +7567,105 @@ function botoesFotoHtml(qual, rotuloCamera) {
 // gravação leva milissegundos, bem antes de a câmera terminar de abrir.
 function abrirSeletorFoto(qual, origem) {
   if (qual === 'quick') rascunhoSalvarQuick(); else rascunhoSalvarReg();
+  // 2026-11-30: a Câmera abre DENTRO do app (getUserMedia). Antes abria o app de câmera
+  // do celular; em aparelho com pouca memória o Android fechava o navegador enquanto a
+  // câmera estava aberta e, na volta, o app recarregava sem a foto (relato da equipe:
+  // 5 tentativas sem conseguir marcar). Sem trocar de app, o navegador não é fechado.
+  if (origem !== 'galeria' && origem !== 'nativa' && cameraInternaDisponivel()) { abrirCameraInterna(qual); return; }
   const id = qual === 'quick'
     ? (origem === 'galeria' ? 'quick-gallery-input' : 'quick-photo-input')
     : (origem === 'galeria' ? 'photo-gallery-input' : 'photo-input');
   document.getElementById(id).click();
 }
+
+// ---------- CÂMERA DENTRO DO APP ----------
+function cameraInternaDisponivel() {
+  return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
+}
+S._cam = null;
+function abrirCameraInterna(qual) {
+  let ov = document.getElementById('gf-camera');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'gf-camera';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:6000;background:#000;display:none;flex-direction:column';
+    ov.innerHTML =
+      '<video id="gf-camera-video" autoplay playsinline muted style="flex:1;min-height:0;width:100%;object-fit:contain;background:#000"></video>' +
+      '<div id="gf-camera-msg" style="position:absolute;top:40%;left:0;right:0;text-align:center;color:#fff;font-size:14px;padding:0 24px;line-height:1.5">Abrindo a câmera...</div>' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px calc(14px + env(safe-area-inset-bottom));background:#000">' +
+        '<button type="button" onclick="fecharCameraInterna()" style="background:none;border:1px solid #666;color:#fff;border-radius:20px;padding:9px 14px;font-size:13px">Cancelar</button>' +
+        '<button type="button" id="gf-camera-disparo" onclick="tirarFotoCameraInterna()" aria-label="Tirar foto" disabled style="width:70px;height:70px;border-radius:50%;border:5px solid #fff;background:#fff;opacity:.4;box-shadow:inset 0 0 0 3px #000"></button>' +
+        '<button type="button" onclick="usarCameraDoCelular()" style="background:none;border:1px solid #666;color:#fff;border-radius:20px;padding:9px 10px;font-size:11.5px;line-height:1.2">Câmera do<br>celular</button>' +
+      '</div>';
+    document.body.appendChild(ov);
+  }
+  S._cam = { qual, stream: null };
+  const msg = document.getElementById('gf-camera-msg');
+  const bt = document.getElementById('gf-camera-disparo');
+  const video = document.getElementById('gf-camera-video');
+  msg.textContent = 'Abrindo a câmera...'; msg.style.display = '';
+  bt.disabled = true; bt.style.opacity = '.4';
+  ov.style.display = 'flex';
+  const sessao = S._cam;
+  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } })
+    .then(stream => {
+      if (S._cam !== sessao) { stream.getTracks().forEach(t => t.stop()); return; }
+      sessao.stream = stream;
+      video.srcObject = stream;
+      const pronto = () => { if (S._cam !== sessao) return; msg.style.display = 'none'; bt.disabled = false; bt.style.opacity = '1'; };
+      if (video.readyState >= 2) pronto(); else video.onloadeddata = pronto;
+      const pp = video.play(); if (pp && pp.catch) pp.catch(() => {});
+    })
+    .catch(err => {
+      if (S._cam !== sessao) return;
+      const nome = err && err.name;
+      msg.innerHTML = (nome === 'NotAllowedError'
+        ? 'O GeoFon não tem permissão para usar a câmera.<br>Libere a câmera para este site nas configurações do navegador'
+        : 'Não foi possível abrir a câmera aqui (' + String((err && (err.message || err.name)) || err).replace(/</g, '&lt;') + ').') +
+        '<br><br>Toque em <b>Câmera do celular</b> para tirar a foto do jeito antigo, ou cancele e use <b>Galeria</b>.';
+    });
+}
+function pararCameraInterna() {
+  const c = S._cam; S._cam = null;
+  if (c && c.stream) c.stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+  const video = document.getElementById('gf-camera-video');
+  if (video) { video.onloadeddata = null; video.srcObject = null; }
+}
+function fecharCameraInterna() {
+  pararCameraInterna();
+  const ov = document.getElementById('gf-camera');
+  if (ov) ov.style.display = 'none';
+}
+// Botão "Câmera do celular": o clique no input precisa acontecer dentro do toque do usuário.
+function usarCameraDoCelular() {
+  const qual = S._cam ? S._cam.qual : 'quick';
+  fecharCameraInterna();
+  document.getElementById(qual === 'quick' ? 'quick-photo-input' : 'photo-input').click();
+}
+function tirarFotoCameraInterna() {
+  const c = S._cam;
+  const video = document.getElementById('gf-camera-video');
+  if (!c || !c.stream || !video || !video.videoWidth) return;
+  let w = video.videoWidth, h = video.videoHeight;
+  const esc = Math.min(1, FOTO_MAX_DIMENSAO / Math.max(w, h));
+  w = Math.round(w * esc); h = Math.round(h * esc);
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  canvas.getContext('2d').drawImage(video, 0, 0, w, h);
+  const qual = c.qual;
+  const bt = document.getElementById('gf-camera-disparo');
+  if (bt) { bt.disabled = true; bt.style.opacity = '.4'; }
+  canvas.toBlob(blob => {
+    canvas.width = 0; canvas.height = 0;
+    fecharCameraInterna();
+    if (!blob) { toast('Não foi possível capturar a foto — tente de novo'); return; }
+    const arq = new File([blob], 'foto_' + Date.now() + '.jpg', { type: 'image/jpeg' });
+    const falsoInput = { files: [arq], value: '' };
+    if (qual === 'quick') handleQuickPhoto(falsoInput); else handlePhotos(falsoInput);
+  }, 'image/jpeg', 0.92);
+}
+// Se o app for para segundo plano com a câmera aberta, desliga a câmera (libera o aparelho)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S._cam) fecharCameraInterna(); });
 const _valorCampo = id => { const el = document.getElementById(id); return el ? el.value : ''; };
 function rascunhoSalvarQuick() {
   if (!S.user) return Promise.resolve();

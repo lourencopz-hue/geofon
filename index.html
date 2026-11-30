@@ -258,6 +258,10 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
 .gf-conx-x{background:none!important;border:none!important}
 .gf-conx-chip{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;padding:4px 8px;border:1px solid var(--border);border-radius:14px;cursor:pointer;user-select:none;background:var(--bg)}
 .gf-conx-chip.off{opacity:.45}
+/* Rede leve (2026-11-30): o canvas dos tubos não recebe clique — o clique é resolvido
+   por distância (instalarCliqueRede), para não engolir o clique no DMC que fica por baixo. */
+.leaflet-paneRedes-pane > canvas { pointer-events: none !important; }
+.gf-sobre-rede, .gf-sobre-rede .leaflet-interactive { cursor: pointer !important; }
 </style>
 </head>
 <body>
@@ -4006,6 +4010,8 @@ function iniciarSincronizacaoCamadas() {
       // carregada mas ficou fora de algum mapa (ex.: mapa PC criado depois), reanexa.
       if (item.visible && !item._geojson) {
         carregarGeometriaCamada(tipo, item.id);
+      } else if (item.visible && item._geojson && tipo === 'redes' && !item.lgField && !item.lgPC) {
+        carregarGeometriaCamada(tipo, item.id); // rede: desenho é descartado ao desligar/trocar de modo
       } else if (item.visible && item._geojson) {
         if (mapField && item.lgField && !mapField.hasLayer(item.lgField)) item.lgField.addTo(mapField);
         if (mapPC && item.lgPC && !mapPC.hasLayer(item.lgPC)) item.lgPC.addTo(mapPC);
@@ -5197,6 +5203,7 @@ function criarPanesDeCamadas(mapa) {
   // Peças da rede (registros, caps, curvas, tês) por cima dos tubos, pra dar pra clicar nelas.
   const paneConexoes = mapa.createPane('paneConexoes');
   paneConexoes.style.zIndex = 425;
+  instalarCliqueRede(mapa);
 }
 
 function initFieldMap() {
@@ -5210,6 +5217,7 @@ function initFieldMap() {
   criarPanesDeCamadas(mapField);
   addFieldMarkers();
   setTimeout(() => mapField.invalidateSize(), 300);
+  sincronizarRedesNosMapas();
 }
 
 function initPCMap() {
@@ -5224,6 +5232,7 @@ function initPCMap() {
   refreshPCMap();
   redesenharCampanhasNoMapa(); // mapa PC é criado sob demanda, pode já existir campanhas ativas
   setTimeout(() => mapPC.invalidateSize(), 300);
+  sincronizarRedesNosMapas();
 }
 
 // ================================================================
@@ -9142,6 +9151,7 @@ async function carregarGeometriaCamada(tipo, camadaId) {
     await item._carregamentoEmAndamento;
   } else if (!(item._geojson && (item.lgField || item.lgPC))) {
     item._carregamentoEmAndamento = (async () => {
+      await null; // garante que a promessa já foi guardada antes do finally limpar
       try {
         // Busca o geojson bruto. Se já existir uma busca em andamento pra essa mesma
         // camada (por garantirGeometriaCarregada, usada pela detecção de DMC por GPS e
@@ -9164,6 +9174,8 @@ async function carregarGeometriaCamada(tipo, camadaId) {
         // visual ao dar zoom (o sintoma relatado: camada que "não fica oculta" e aparece
         // "deslocada"). Por isso criamos UMA instância de L.geoJSON por mapa.
         const criarLayer = (paraMapa) => { // paraMapa: 'field' (Campo) ou 'pc' (Mapa/PC, desktop)
+          // Rede (2026-11-30): desenho leve em canvas, sem linha de toque — ver criarLayerRede.
+          if (tipo === 'redes') return criarLayerRede(item, geojson, paraMapa === 'field' ? mapField : mapPC);
           // Trecho de rede é uma linha bem fina — difícil de tocar com precisão no celular
           // ("dedo gordo"). Tentamos antes resolver com a opção "tolerance" do renderer
           // Canvas do Leaflet, mas causou uma regressão real: em vez de facilitar, ficou
@@ -9250,8 +9262,16 @@ async function carregarGeometriaCamada(tipo, camadaId) {
 
         // Só monta uma layer nova pra cada mapa se ele ainda não tiver uma — evita
         // duplicar caso essa mesma operação seja revisitada.
-        if (mapField && !item.lgField) item.lgField = criarLayer('field');
-        if (mapPC && !item.lgPC) item.lgPC = criarLayer('pc');
+        if (tipo === 'redes') {
+          // Rede só no mapa em uso (Campo OU Desktop) — o outro recebe quando a pessoa trocar de modo.
+          if (item.visible === false) return;
+          const alvo = redeMapaAtivo();
+          if (alvo === 'field' && !item.lgField) item.lgField = criarLayer('field');
+          if (alvo === 'pc' && !item.lgPC) item.lgPC = criarLayer('pc');
+        } else {
+          if (mapField && !item.lgField) item.lgField = criarLayer('field');
+          if (mapPC && !item.lgPC) item.lgPC = criarLayer('pc');
+        }
         if (tipo === 'dmc') sincronizarDMCsCidade(geojson, item.cidade);
       } catch(e) {
         // Sem isto, um erro aqui (ex.: geometria malformada que o L.geoJSON não consegue
@@ -9272,6 +9292,7 @@ async function carregarGeometriaCamada(tipo, camadaId) {
   // que a pessoa visita essa aba — se a camada foi carregada antes disso, por exemplo
   // pelo painel de DMC acessado de outro lugar, o mapa PC podia nunca receber a layer
   // até agora, mesmo com o dado já pronto).
+  if (tipo === 'redes' && item.visible === false) return; // desligada enquanto carregava
   if (mapField && item.lgField && !mapField.hasLayer(item.lgField)) item.lgField.addTo(mapField);
   if (mapPC && item.lgPC && !mapPC.hasLayer(item.lgPC)) item.lgPC.addTo(mapPC);
 }
@@ -9367,6 +9388,173 @@ async function detectarCidadeEDMCPorCoordenada(lat, lng) {
 function removerGeometriaDoMapa(item) {
   if (item.lgField && mapField && mapField.hasLayer(item.lgField)) mapField.removeLayer(item.lgField);
   if (item.lgPC && mapPC && mapPC.hasLayer(item.lgPC)) mapPC.removeLayer(item.lgPC);
+  // Rede: desenho e índice de clique saem da memória ao desligar (o arquivo _geojson fica,
+  // porque Setorização, Editor de DMC e extensão por DMC usam — assim não baixam de novo).
+  if ((S.leafletLayers.redes || []).includes(item)) { item.lgField = null; item.lgPC = null; item._idxRede = null; }
+}
+
+// ================================================================
+// REDE LEVE (2026-11-30, auditoria de desempenho — item Redes)
+//  - tubos desenhados num canvas por mapa (antes: 2 desenhos SVG por trecho, em 2 mapas)
+//  - rede montada só no mapa em uso (Campo ou Desktop)
+//  - peças (registros, caps...) só na área visível da tela, recriadas ao arrastar
+//  - popup montado no clique, não no carregamento
+//  - clique resolvido por distância em pixels (o canvas não recebe clique, para não
+//    engolir o clique no DMC por baixo): peça > tubo mais próximo > DMC
+// ================================================================
+function redeMapaAtivo() {
+  if (S.mode === 'pc') return mapPC ? 'pc' : null;
+  return mapField ? 'field' : null;
+}
+function sincronizarRedesNosMapas() {
+  const alvo = redeMapaAtivo();
+  (S.leafletLayers.redes || []).forEach(item => {
+    if (alvo !== 'field' && item.lgField) { if (mapField && mapField.hasLayer(item.lgField)) mapField.removeLayer(item.lgField); item.lgField = null; }
+    if (alvo !== 'pc' && item.lgPC) { if (mapPC && mapPC.hasLayer(item.lgPC)) mapPC.removeLayer(item.lgPC); item.lgPC = null; }
+    if (alvo && item.visible && item._geojson) carregarGeometriaCamada('redes', item.id);
+  });
+}
+function popupTrechoRede(ft, item) {
+  const p = ft.properties || {};
+  const cidadeVinculada = S.cidades.find(c => c.id === item.cidade);
+  if (p._diametroMm) {
+    const compM = p.comprimento_m != null ? Number(p.comprimento_m) : comprimentoFeatureM(ft);
+    const compTxt = compM ? `<br><small>Trecho: ${compM.toLocaleString('pt-BR',{maximumFractionDigits:1})} m</small>` : '';
+    const dataTxt = dataCurtaCamada(item);
+    return `<b>Rede DN ${p._diametroMm} mm</b>` + compTxt +
+      (cidadeVinculada ? `<br><small style="color:#888">${cidadeVinculada.nome}${dataTxt ? ' · rede de ' + dataTxt : ''}</small>` : '');
+  }
+  const lbl = p.name||p.Nome||p.nome||item.nome;
+  const cidadeTxt = cidadeVinculada ? `<br><small style="color:#888">Cidade: ${cidadeVinculada.nome}</small>` : '';
+  return '<b>' + (lbl || item.nome || 'Rede') + '</b>' + cidadeTxt;
+}
+function criarLayerRede(item, geojson, mapa) {
+  const corPadrao = LAYER_STYLE.redes;
+  if (!mapa._gfRendRede) mapa._gfRendRede = L.canvas({ pane: 'paneRedes', padding: 0.3 });
+  const conexoes = [], tubos = [];
+  geojson.features.forEach(ft => (ehFeatureConexao(ft) ? conexoes : tubos).push(ft));
+  const estilo = (ft) => { const cor = resolverCorFeature(ft, 'redes', item); return cor ? { ...corPadrao, color: cor, fillColor: cor } : corPadrao; };
+  const grupoVisivel = L.geoJSON({ type: 'FeatureCollection', features: tubos }, {
+    pane: 'paneRedes', renderer: mapa._gfRendRede, interactive: false,
+    style: estilo,
+    // Ponto solto que não é peça (raro, KML antigo): continua clicável, popup no clique
+    pointToLayer: (ft, ll) => {
+      const mk = L.circleMarker(ll, { radius: 5, pane: 'paneConexoes', ...estilo(ft) });
+      mk.bindPopup(() => popupTrechoRede(ft, item));
+      return mk;
+    },
+  });
+  const partes = [grupoVisivel];
+  let grupoConx = null;
+  if (conexoes.length) {
+    const cidV = S.cidades.find(c => c.id === item.cidade);
+    const dataV = dataCurtaCamada(item);
+    const rodape = cidV ? '<br><small style="color:#888">' + escHtml(cidV.nome) + (dataV ? ' · rede de ' + dataV : '') + '</small>' : '';
+    grupoConx = montarGrupoConexoes(conexoes, mapa, rodape);
+    partes.push(grupoConx);
+  }
+  const tudo = L.layerGroup(partes);
+  tudo._gfConx = grupoConx;
+  tudo._gfRede = true;
+  return tudo;
+}
+// Índice em grade (células de ~200 m) dos segmentos dos tubos, para achar o trecho clicado
+// sem percorrer a rede inteira. Montado no primeiro clique e descartado ao desligar.
+const REDE_CEL = 0.002;
+function indiceRede(item) {
+  if (item._idxRede && item._idxRede.geo === item._geojson) return item._idxRede;
+  const segs = []; const cel = new Map();
+  const add = (a, b, fi) => {
+    const id = segs.length; segs.push([a[0], a[1], b[0], b[1], fi]);
+    const x0 = Math.floor(Math.min(a[0], b[0]) / REDE_CEL), x1 = Math.floor(Math.max(a[0], b[0]) / REDE_CEL);
+    const y0 = Math.floor(Math.min(a[1], b[1]) / REDE_CEL), y1 = Math.floor(Math.max(a[1], b[1]) / REDE_CEL);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = x + ',' + y; let l = cel.get(k); if (!l) cel.set(k, l = []); l.push(id); }
+  };
+  const fts = (item._geojson && item._geojson.features) || [];
+  fts.forEach((ft, fi) => {
+    const g = ft && ft.geometry; if (!g || ehFeatureConexao(ft)) return;
+    const linhas = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates :
+      g.type === 'Polygon' ? g.coordinates : g.type === 'MultiPolygon' ? g.coordinates.flat() : [];
+    linhas.forEach(cs => { for (let i = 1; i < cs.length; i++) add(cs[i - 1], cs[i], fi); });
+  });
+  return item._idxRede = { geo: item._geojson, segs, cel };
+}
+// Trecho de rede mais próximo de latlng (até tolPx pixels) entre as redes desenhadas neste mapa.
+function redeAcharTrecho(mapa, latlng, tolPx) {
+  const camadas = (S.leafletLayers.redes || []).filter(it => {
+    const lg = mapa === mapField ? it.lgField : mapa === mapPC ? it.lgPC : null;
+    return lg && mapa.hasLayer(lg) && it._geojson;
+  });
+  if (!camadas.length) return null;
+  const p = mapa.latLngToContainerPoint(latlng);
+  const q = mapa.containerPointToLatLng(L.point(p.x + tolPx, p.y + tolPx));
+  const dLng = Math.abs(q.lng - latlng.lng) || 1e-9, dLat = Math.abs(q.lat - latlng.lat) || 1e-9;
+  const kx = tolPx / dLng, ky = tolPx / dLat; // pixels por grau (aprox. local)
+  const x0 = Math.floor((latlng.lng - dLng) / REDE_CEL), x1 = Math.floor((latlng.lng + dLng) / REDE_CEL);
+  const y0 = Math.floor((latlng.lat - dLat) / REDE_CEL), y1 = Math.floor((latlng.lat + dLat) / REDE_CEL);
+  let melhor = null;
+  for (const item of camadas) {
+    const idx = indiceRede(item); const vistos = new Set();
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+      const l = idx.cel.get(x + ',' + y); if (!l) continue;
+      for (const id of l) {
+        if (vistos.has(id)) continue; vistos.add(id);
+        const s = idx.segs[id];
+        const ax = (s[0] - latlng.lng) * kx, ay = (s[1] - latlng.lat) * ky, bx = (s[2] - latlng.lng) * kx, by = (s[3] - latlng.lat) * ky;
+        const vx = bx - ax, vy = by - ay, L2 = vx * vx + vy * vy;
+        let t = L2 ? -(ax * vx + ay * vy) / L2 : 0; t = Math.max(0, Math.min(1, t));
+        const d = Math.hypot(ax + t * vx, ay + t * vy);
+        if (d <= tolPx && (!melhor || d < melhor.d)) melhor = { d, item, ft: item._geojson.features[s[4]] };
+      }
+    }
+  }
+  return melhor;
+}
+function redeTolerancia() {
+  try { return window.matchMedia('(pointer: coarse)').matches ? 14 : 7; } catch(e) { return 8; }
+}
+// Clique (fase de captura, antes do Leaflet): se caiu no mapa, num tile ou num DMC (camadas
+// ABAIXO da rede) e há um tubo perto, abre o popup do tubo. Peças, vazamentos, campanhas,
+// popups e botões ficam acima e recebem o clique normalmente.
+function redeAlvoAbaixoDaRede(mapa, alvo) {
+  const cont = mapa.getContainer();
+  if (alvo.closest && alvo.closest('.leaflet-control-container, .leaflet-popup, .leaflet-tooltip')) return false;
+  let el = alvo;
+  while (el && el !== cont) {
+    if (el.classList && el.classList.contains('leaflet-pane') && !el.classList.contains('leaflet-map-pane')) {
+      const z = parseInt(getComputedStyle(el).zIndex, 10);
+      return !(z >= 420);
+    }
+    el = el.parentNode;
+  }
+  return el === cont;
+}
+function instalarCliqueRede(mapa) {
+  if (mapa._gfCliqueRede) return; mapa._gfCliqueRede = true;
+  const cont = mapa.getContainer();
+  cont.addEventListener('click', (ev) => {
+    try {
+      if (mapa._draggableMoved && mapa._draggableMoved(mapa)) return;
+      if (!redeAlvoAbaixoDaRede(mapa, ev.target)) return;
+      const ll = mapa.mouseEventToLatLng(ev);
+      const r = redeAcharTrecho(mapa, ll, redeTolerancia());
+      if (!r) return;
+      ev.stopPropagation(); ev.preventDefault();
+      L.popup().setLatLng(ll).setContent(popupTrechoRede(r.ft, r.item)).openOn(mapa);
+    } catch(e) { console.warn('clique na rede', e); }
+  }, true);
+  // Cursor de "mãozinha" sobre o tubo (só com mouse)
+  let pendente = null;
+  cont.addEventListener('mousemove', (ev) => {
+    if (ev.buttons || pendente) return;
+    try { if (!window.matchMedia('(hover: hover)').matches) return; } catch(e) { return; }
+    pendente = requestAnimationFrame(() => {
+      pendente = null;
+      let sobre = false;
+      try { sobre = redeAlvoAbaixoDaRede(mapa, ev.target) && !!redeAcharTrecho(mapa, mapa.mouseEventToLatLng(ev), redeTolerancia()); } catch(e) {}
+      cont.classList.toggle('gf-sobre-rede', sobre);
+    });
+  }, { passive: true });
 }
 
 // ================================================================
@@ -10273,32 +10461,51 @@ function popupConexao(p, rodape) {
 }
 // Monta, para UM mapa, o grupo das peças de uma camada de rede: um sub-grupo por tipo, que
 // entra/sai do mapa conforme o filtro do painel Redes e o zoom (peça demais de longe vira borrão).
+// Rede leve (2026-11-30): só entram no mapa as peças da área visível (com folga de 25%),
+// e o marcador só é criado quando a peça entra na tela pela primeira vez. Ao arrastar,
+// as que saem da tela saem do mapa. O popup é montado no clique.
 function montarGrupoConexoes(conexoes, mapa, rodape) {
-  const grupos = {};
-  conexoes.forEach(ft => {
-    const p = ft.properties;
-    const tipo = CONEXAO_INFO[p._conexao] ? p._conexao : 'outra';
-    const [lng, lat] = ft.geometry.coordinates;
-    const mk = simboloConexao(tipo, [lat, lng], null, p);
-    mk.bindPopup(popupConexao(p, rodape));
-    (grupos[tipo] = grupos[tipo] || L.layerGroup()).addLayer(mk);
-  });
   const container = L.layerGroup();
-  container._gfConxGrupos = grupos;
+  container._gfConxDados = {
+    mapa, rodape,
+    lista: conexoes.map(ft => {
+      const p = ft.properties;
+      const [lng, lat] = ft.geometry.coordinates;
+      return { p, lat, lng, tipo: CONEXAO_INFO[p._conexao] ? p._conexao : 'outra', mk: null, on: false };
+    }),
+  };
   container._gfMapa = mapa;
-  if (mapa && !mapa._gfConxZoom) { mapa.on('zoomend', aplicarVisibilidadeConexoes); mapa._gfConxZoom = true; }
-  aplicarVisibilidadeConexoesNoGrupo(container);
+  const atualizar = () => aplicarVisibilidadeConexoesNoGrupo(container);
+  container.on('add', () => { if (mapa) mapa.on('moveend', atualizar); atualizar(); });
+  container.on('remove', () => {
+    if (mapa) mapa.off('moveend', atualizar);
+    container._gfConxDados.lista.forEach(e => { e.on = false; });
+    container.clearLayers();
+  });
   return container;
 }
 function aplicarVisibilidadeConexoesNoGrupo(container) {
-  if (!container || !container._gfConxGrupos) return;
-  const z = container._gfMapa ? container._gfMapa.getZoom() : 18;
-  Object.entries(container._gfConxGrupos).forEach(([tipo, g]) => {
-    const info = CONEXAO_INFO[tipo] || CONEXAO_INFO.outra;
-    const mostrar = !!S.conexoesVis[tipo] && z >= info.zoomMin;
-    if (mostrar && !container.hasLayer(g)) container.addLayer(g);
-    else if (!mostrar && container.hasLayer(g)) container.removeLayer(g);
-  });
+  const dados = container && container._gfConxDados;
+  if (!dados || !dados.mapa || !container._map) return;
+  const mapa = dados.mapa;
+  const z = mapa.getZoom();
+  const b = mapa.getBounds().pad(0.25);
+  const s = b.getSouth(), n = b.getNorth(), w = b.getWest(), e2 = b.getEast();
+  const tipoOk = {};
+  Object.keys(CONEXAO_INFO).forEach(t => { tipoOk[t] = !!S.conexoesVis[t] && z >= CONEXAO_INFO[t].zoomMin; });
+  const algum = Object.values(tipoOk).some(Boolean);
+  for (const e of dados.lista) {
+    const dentro = algum && tipoOk[e.tipo] && e.lat >= s && e.lat <= n && e.lng >= w && e.lng <= e2;
+    if (dentro && !e.on) {
+      if (!e.mk) {
+        e.mk = simboloConexao(e.tipo, [e.lat, e.lng], null, e.p);
+        const p = e.p; e.mk.bindPopup(() => popupConexao(p, dados.rodape));
+      }
+      container.addLayer(e.mk); e.on = true;
+    } else if (!dentro && e.on) {
+      container.removeLayer(e.mk); e.on = false;
+    }
+  }
 }
 function aplicarVisibilidadeConexoes() {
   (S.leafletLayers.redes || []).forEach(item => {
@@ -18291,6 +18498,7 @@ function toggleMode() {
 // papel do usuário (ver aplicarPermissoesUI).
 function aplicarModo(modo) {
   S.mode = modo;
+  try { sincronizarRedesNosMapas(); } catch(e) { console.warn('sincronizarRedesNosMapas', e); }
   try { renderDMCPanel(); renderRedesPanel(); renderLayerLists(); } catch(e) {}
   const badge=document.getElementById('mode-badge');
   const ft=document.getElementById('tabs-field');

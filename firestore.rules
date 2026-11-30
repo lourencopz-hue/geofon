@@ -70,7 +70,11 @@ service cloud.firestore {
     // affectedKeys().hasOnly([...]) garante que essa liberação vale SÓ pra alterar esses
     // campos específicos — não abre brecha pra editar o resto do ponto.
     match /leaks/{leakId} {
-      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      // resource == null: ler um ID que AINDA NÃO EXISTE (o app faz isso para escolher o
+      // número do próximo ponto). Sem isso, toda leitura de ID livre dava permissão negada
+      // e nenhum ponto novo era gravado (corrigido em 30/11/2026). Não revela nada de
+      // outro setor: só que aquele ID está livre.
+      allow read: if naoSouPendente() && (resource == null || resource.data.setor == meuSetor());
       allow create: if naoSouPendente() && request.resource.data.setor == meuSetor();
       allow update, delete: if resource.data.setor == meuSetor()
         && (souAdminOuSupervisor()

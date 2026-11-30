@@ -7442,14 +7442,21 @@ async function filaMeusItens() {
 async function filaProcessar(manual) {
   if (S._filaEnviando || !S.user || !window.FB._setorAtual) return;
   let itens;
-  try { itens = (await filaMeusItens()).filter(i => !i.erro); } catch (e) { return; }
+  // Itens marcados com erro (ex.: permissão negada) são tentados de novo uma vez a cada
+  // abertura do app e sempre no "Enviar agora" — um erro de regra corrigido no servidor
+  // (caso de 30/11/2026: leitura de ID ainda inexistente barrada pela regra de setor)
+  // não pode deixar o ponto preso no celular para sempre.
+  const retentarErros = manual || !S._filaErrosRetentados;
+  try { itens = (await filaMeusItens()).filter(i => retentarErros || !i.erro); } catch (e) { return; }
+  S._filaErrosRetentados = true;
   if (!itens.length) { atualizarIndicadorFila(); if (manual) toast('Nada para enviar'); return; }
-  if (!navigator.onLine && !manual) { atualizarIndicadorFila(); return; }
+  if (!navigator.onLine && !manual) { S._filaErrosRetentados = false; atualizarIndicadorFila(); return; }
   S._filaEnviando = true;
   atualizarIndicadorFila();
   try {
     for (const item of itens) {
       try {
+        if (item.erro) delete item.erro;
         const id = await processarItemFila(item);
         await idbDel('fila', item.localId);
         aoEnviarItemFila(item, id);
@@ -7526,7 +7533,7 @@ async function renderListaFila() {
       : `Complemento do ${i.leakId}`;
     const quando = new Date(i.criadoLocalMs).toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
     const fotos = (i.fotos || []).length ? ` · ${(i.fotos || []).length} foto(s) a enviar` : '';
-    const erro = i.erro ? `<div style="color:#dc2626;font-size:11px;margin-top:2px">Erro: ${String(i.erro).replace(/</g,'&lt;')}</div>` : '';
+    const erro = i.erro ? `<div style="color:#dc2626;font-size:11px;margin-top:2px">Erro: ${String(i.erro).replace(/</g,'&lt;')}<br>Toque em "Enviar agora" para tentar de novo.</div>` : '';
     return `<div style="border:1px solid var(--border,#ddd);border-radius:8px;padding:8px 10px;margin-bottom:6px;display:flex;gap:8px;align-items:center">
       <div style="flex:1;font-size:12px"><b>${titulo}</b><div style="color:var(--text2);font-size:11px">Guardado em ${quando}${fotos}</div>${erro}</div>
       <button class="btn sm" title="Descartar" onclick="descartarItemFila('${i.localId}')"><i class="ti ti-trash"></i></button>

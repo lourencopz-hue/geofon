@@ -16748,6 +16748,23 @@ function setor_montarGrafo(features, tol, insercoes) {
     const dMin = Math.min(...cand.map(c => c[1]));
     cand.forEach(([o, d]) => { if (d <= dMin + 0.3) { unir(e.id, E + o.id); e.liga++; o.liga++; o.nPontas = (o.nPontas || 0) + 1; } });
   });
+  // Cap e hidrante fecham UMA saída: a ponta de um tubo ou, direto, a saída de um tê/curva.
+  // Ligam numa coisa só e nunca juntam redes diferentes. Ordem de preferência: ponta de DN
+  // compatível, peça de DN compatível (cap PEAD DE110 colado no tê PEAD), ponta de outro DN,
+  // peça de outro DN; dentro de cada uma, a mais perto. Cap colado na peça conta como saída
+  // ocupada dela (o tê com 2 tubos + cap está completo).
+  pecas.forEach(p => {
+    if (!p.terminal) return;
+    let best = null;
+    const consid = (k, o, d, rank) => { if (!best || rank < best.rank || (rank === best.rank && d < best.d)) best = { k, o, d, rank }; };
+    vizinhos(p.xy, Math.max(tol.r1, tol.r2)).forEach(([k, o, d]) => {
+      if (k === 'e') { if (d <= tol.r1 && !bloqueado(p.xy, o.xy)) consid(k, o, d, p.dns.length && setor_dnCompat(p.dns, tubos[o.tubo].dn) ? 0 : 2); }
+      else if (o !== p && !o.operavel && !o.terminal && d <= tol.r2 && !bloqueado(p.xy, o.xy)) consid(k, o, d, p.dns.length && o.dns.length && setor_dnPecasCompat(p.dns, o.dns) ? 1 : 3);
+    });
+    if (!best) return;
+    if (best.k === 'e') { unir(best.o.id, E + p.id); best.o.liga++; p.liga++; p.pontaTerminal = best.o.id; }
+    else { unir(E + best.o.id, E + p.id); best.o.liga++; p.liga++; best.o.nPontas = (best.o.nPontas || 0) + 1; }
+  });
   // Peça com peça (tê encostado numa redução, curva com curva) a até 5 m: junta, a não ser que
   // sejam de diâmetros diferentes E as duas já estejam completas (tê com os 3 tubos chegando).
   // É o caso de duas redes paralelas, cada uma com seu tê no mesmo cruzamento.
@@ -16759,23 +16776,6 @@ function setor_montarGrafo(features, tol, insercoes) {
       if (!setor_dnPecasCompat(p.dns, o.dns) && completa(p) && completa(o)) { p.naoJuntou = (p.naoJuntou || 0) + 1; o.naoJuntou = (o.naoJuntou || 0) + 1; return; }
       unir(E + p.id, E + o.id); p.liga++; o.liga++;
     });
-  });
-  // Cap e hidrante fecham a ponta de UM tubo: ligam-se só a ela (a do mesmo DN, senão a mais
-  // perto) e nunca juntam redes diferentes. Antes o cap ligava tudo o que estivesse a até 3,5 m
-  // e, encostado no tubo de outra rede, juntava as duas.
-  pecas.forEach(p => {
-    if (!p.terminal) return;
-    let best = null;
-    vizinhos(p.xy, tol.r1).forEach(([k, o, d]) => {
-      if (k !== 'e' || bloqueado(p.xy, o.xy)) return;
-      const mesmo = p.dns.length && setor_dnCompat(p.dns, tubos[o.tubo].dn) ? 0 : 1;
-      if (!best || mesmo < best.m || (mesmo === best.m && d < best.d)) best = { o, d, m: mesmo };
-    });
-    if (best) { unir(best.o.id, E + p.id); best.o.liga++; p.liga++; p.pontaTerminal = best.o.id; return; }
-    // Sem ponta de tubo: cap direto na saída de um tê/curva. Liga só na peça fixa mais perto.
-    let bp = null;
-    vizinhos(p.xy, tol.r2).forEach(([k, o, d]) => { if (k === 'p' && o !== p && !o.operavel && !o.terminal && !bloqueado(p.xy, o.xy) && (!bp || d < bp.d)) bp = { o, d }; });
-    if (bp) { unir(E + bp.o.id, E + p.id); bp.o.liga++; p.liga++; }
   });
   // Peças operáveis: ligam-se às pontas e peças fixas próximas, de cada lado.
   const valvulas = [];

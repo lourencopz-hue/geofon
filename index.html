@@ -16697,9 +16697,9 @@ function setor_montarGrafo(features, tol, insercoes) {
     const p = ft.properties, c = ft.geometry.coordinates;
     if (!isFinite(c[0]) || !isFinite(c[1])) return;
     const op = setor_tipoOperavel(p);
-    pecas.push({ id: pecas.length, xy: proj(c), ll: [c[1], c[0]], props: p, tipo: p._conexao, operavel: op, liga: 0 });
+    pecas.push({ id: pecas.length, xy: proj(c), ll: [c[1], c[0]], props: p, tipo: p._conexao, operavel: op, liga: 0, terminal: !op && setor_pecaTerminal(p), dns: setor_dnsPeca(p) });
   });
-  insR.pecas.forEach(ip => pecas.push({ id: pecas.length, xy: proj([ip.lng, ip.lat]), ll: [ip.lat, ip.lng], props: ip.props, tipo: 'insercao', operavel: ip.operavel, liga: 0, elem: ip.elem }));
+  insR.pecas.forEach(ip => pecas.push({ id: pecas.length, xy: proj([ip.lng, ip.lat]), ll: [ip.lat, ip.lng], props: ip.props, tipo: 'insercao', operavel: ip.operavel, liga: 0, elem: ip.elem, dns: [] }));
 
   // Grade espacial para achar vizinhos rápido (redes grandes, 80 mil trechos)
   const cel = Math.max(tol.r1, tol.r2, 1);
@@ -16735,17 +16735,47 @@ function setor_montarGrafo(features, tol, insercoes) {
   const raiz = (x) => { while (pai[x] !== x) { pai[x] = pai[pai[x]]; x = pai[x]; } return x; };
   const unir = (a, b) => { const ra = raiz(a), rb = raiz(b); if (ra !== rb) pai[ra] = rb; };
   tubos.forEach(t => unir(t.a, t.b));
+  // A ponta de um tubo entra numa peça só: a mais perto (empate de até 0,3 m liga as duas).
+  // Antes ligava em todas a até 3,5 m e juntava redes paralelas próximas (Içara: PVC DN50 e
+  // PEAD DE110 a ~3 m, cada uma com seu tê no cruzamento).
   pontas.forEach(e => {
+    const cand = [];
     vizinhos(e.xy, Math.max(tol.r0, tol.r1)).forEach(([k, o, d]) => {
       if (k === 'e') { if (o.id > e.id && o.tubo !== e.tubo && d <= tol.r0) { unir(e.id, o.id); e.liga++; o.liga++; } }
-      else if (!o.operavel && d <= tol.r1 && !bloqueado(e.xy, o.xy)) { unir(e.id, E + o.id); e.liga++; o.liga++; }
+      else if (!o.operavel && !o.terminal && d <= tol.r1 && !bloqueado(e.xy, o.xy)) cand.push([o, d]);
+    });
+    if (!cand.length) return;
+    const dMin = Math.min(...cand.map(c => c[1]));
+    cand.forEach(([o, d]) => { if (d <= dMin + 0.3) { unir(e.id, E + o.id); e.liga++; o.liga++; o.nPontas = (o.nPontas || 0) + 1; } });
+  });
+  // Peça com peça (tê encostado numa redução, curva com curva) a até 5 m: junta, a não ser que
+  // sejam de diâmetros diferentes E as duas já estejam completas (tê com os 3 tubos chegando).
+  // É o caso de duas redes paralelas, cada uma com seu tê no mesmo cruzamento.
+  const completa = (p) => (p.nPontas || 0) >= setor_saidasPeca(p);
+  pecas.forEach(p => {
+    if (p.operavel || p.terminal) return;
+    vizinhos(p.xy, tol.r2).forEach(([k, o]) => {
+      if (k !== 'p' || o.operavel || o.terminal || o.id <= p.id || bloqueado(p.xy, o.xy)) return;
+      if (!setor_dnPecasCompat(p.dns, o.dns) && completa(p) && completa(o)) { p.naoJuntou = (p.naoJuntou || 0) + 1; o.naoJuntou = (o.naoJuntou || 0) + 1; return; }
+      unir(E + p.id, E + o.id); p.liga++; o.liga++;
     });
   });
+  // Cap e hidrante fecham a ponta de UM tubo: ligam-se só a ela (a do mesmo DN, senão a mais
+  // perto) e nunca juntam redes diferentes. Antes o cap ligava tudo o que estivesse a até 3,5 m
+  // e, encostado no tubo de outra rede, juntava as duas.
   pecas.forEach(p => {
-    if (p.operavel) return;
-    vizinhos(p.xy, tol.r2).forEach(([k, o]) => {
-      if (k === 'p' && !o.operavel && o.id > p.id && !bloqueado(p.xy, o.xy)) { unir(E + p.id, E + o.id); p.liga++; o.liga++; }
+    if (!p.terminal) return;
+    let best = null;
+    vizinhos(p.xy, tol.r1).forEach(([k, o, d]) => {
+      if (k !== 'e' || bloqueado(p.xy, o.xy)) return;
+      const mesmo = p.dns.length && setor_dnCompat(p.dns, tubos[o.tubo].dn) ? 0 : 1;
+      if (!best || mesmo < best.m || (mesmo === best.m && d < best.d)) best = { o, d, m: mesmo };
     });
+    if (best) { unir(best.o.id, E + p.id); best.o.liga++; p.liga++; p.pontaTerminal = best.o.id; return; }
+    // Sem ponta de tubo: cap direto na saída de um tê/curva. Liga só na peça fixa mais perto.
+    let bp = null;
+    vizinhos(p.xy, tol.r2).forEach(([k, o, d]) => { if (k === 'p' && o !== p && !o.operavel && !o.terminal && !bloqueado(p.xy, o.xy) && (!bp || d < bp.d)) bp = { o, d }; });
+    if (bp) { unir(E + bp.o.id, E + p.id); bp.o.liga++; p.liga++; }
   });
   // Peças operáveis: ligam-se às pontas e peças fixas próximas, de cada lado.
   const valvulas = [];
@@ -16755,7 +16785,7 @@ function setor_montarGrafo(features, tol, insercoes) {
     const marcar = (r, o, dn) => { lados.add(r); if (!infoLado.has(r)) infoLado.set(r, { ll: o.ll, dn }); };
     vizinhos(p.xy, Math.max(tol.r1, tol.r2)).forEach(([k, o, d]) => {
       if (k === 'e' && d <= tol.r1 && !bloqueado(p.xy, o.xy)) { marcar(raiz(o.id), o, tubos[o.tubo].dn); o.liga++; p.liga++; lig.push(o.xy); }
-      else if (k === 'p' && o !== p && d <= tol.r2 && !bloqueado(p.xy, o.xy)) {
+      else if (k === 'p' && o !== p && d <= tol.r2 && !o.terminal && !bloqueado(p.xy, o.xy)) {
         if (o.operavel) { vizV.push(o.id); lig.push(o.xy); } else { marcar(raiz(E + o.id), o, null); o.liga++; p.liga++; lig.push(o.xy); }
       }
     });
@@ -16788,6 +16818,33 @@ function setor_montarGrafo(features, tol, insercoes) {
   return { tol, kx, ky, lat0, proj, tubos, pontas, pecas, valvulas, nG, kmGrupo, valvDoGrupo, vizinhos, insercoes: insR.info };
 }
 
+// Diâmetros de uma peça, do campo DN ("50", "100x50") e do código (DN50, DE110). Polegada fica de fora.
+function setor_dnsPeca(p) {
+  const out = [];
+  const add = (v) => { const n = parseFloat(String(v).replace(',', '.')); if (isFinite(n) && n >= 15 && n <= 2000 && !out.includes(n)) out.push(n); };
+  String(p.DN || '').split(/x/i).forEach(s => { if (!/[\/"]/.test(s)) add(s); });
+  const cod = String(p.codigo || '');
+  let m; const re = /D[NE]\s*([0-9]{2,4})(?:\s*[xX]\s*([0-9]{2,4}))?/g;
+  while ((m = re.exec(cod))) { add(m[1]); if (m[2]) add(m[2]); }
+  return out;
+}
+// Compatível = mesmo diâmetro com folga de 25% (DE 110 ≈ DN 100, DE 63 ≈ DN 50). Sem dado = compatível.
+function setor_dnPerto(a, b) { return Math.abs(a - b) <= 0.25 * Math.max(a, b); }
+function setor_dnCompat(dns, dnTubo) { return !dns || !dns.length || !dnTubo || dns.some(d => setor_dnPerto(d, dnTubo)); }
+function setor_dnPecasCompat(a, b) { return !a || !b || !a.length || !b.length || a.some(x => b.some(y => setor_dnPerto(x, y))); }
+// Quantas saídas a peça tem (tê 3, cruzeta 4, curva/luva/redução/adaptador 2). Desconhecida = sem limite.
+function setor_saidasPeca(p) {
+  const t = textoBusca(String(p.tipo || '') + ' ' + String(p.props && p.props.tipo || ''));
+  if (p.tipo === 'te' || /\bte\b/.test(t)) return 3;
+  if (/cruzeta/.test(t)) return 4;
+  if (p.tipo === 'curva' || /curva|luva|reducao|adaptador/.test(t)) return 2;
+  return Infinity;
+}
+// Peça de fim de rede: cap e hidrante (decisão 13: hidrante é ponta da rede)
+function setor_pecaTerminal(p) {
+  if (p._conexao === 'cap') return true;
+  return /hidrante/i.test(String(p.tipo || '') + ' ' + String(p.subtipo || '') + ' ' + String(p._subtipo || ''));
+}
 // Estado padrão: tudo aberto, menos a descarga.
 // Fase 3: o cadastro operacional (calibração) pode dizer que a peça é normalmente fechada/aberta.
 function setor_estadoPadrao(v) { if (v.normal === 'A' || v.normal === 'F') return v.normal; return v.operavel === 'descarga' ? 'F' : 'A'; }

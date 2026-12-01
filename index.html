@@ -10344,7 +10344,29 @@ function pontosArco(cx, cy, r, a0, a1) { // radianos, sentido anti-horário
   for (let k = 0; k <= passos; k++) { const t = a0 + (a1 - a0) * k / passos; out.push({ x: cx + r * Math.cos(t), y: cy + r * Math.sin(t) }); }
   return out;
 }
+// Coordenada do "sistema do objeto" (OCS) → coordenada do desenho (WCS), pelo algoritmo de
+// eixo arbitrário do formato DXF. Quase tudo no CAD tem o eixo Z para cima e não muda nada.
+// Mas bloco inserido espelhado (extrusão 0,0,-1) vem com o X trocado de sinal: em Içara,
+// 22 curvas e redutores do CADista caíam a 1.300 km, fora de SC (2026-12-01).
+function ocsParaWcsDXF(pt, n) {
+  if (!pt || !n || !isFinite(n.z) || (Math.abs(n.x || 0) < 1e-9 && Math.abs(n.y || 0) < 1e-9 && n.z > 0)) return pt;
+  const L = Math.hypot(n.x || 0, n.y || 0, n.z) || 1;
+  const N = { x: (n.x || 0) / L, y: (n.y || 0) / L, z: n.z / L };
+  const cruz = (a, b) => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
+  const unit = a => { const l = Math.hypot(a.x, a.y, a.z) || 1; return { x: a.x / l, y: a.y / l, z: a.z / l }; };
+  const Ax = unit((Math.abs(N.x) < 1 / 64 && Math.abs(N.y) < 1 / 64) ? cruz({ x: 0, y: 1, z: 0 }, N) : cruz({ x: 0, y: 0, z: 1 }, N));
+  const Ay = unit(cruz(N, Ax));
+  const z = pt.z || 0;
+  return { x: pt.x * Ax.x + pt.y * Ay.x + z * N.x, y: pt.x * Ax.y + pt.y * Ay.y + z * N.y };
+}
 function pontosEntidadeDXF(e) {
+  const pts = pontosEntidadeDXFOcs(e);
+  const n = e && e.extrusionDirection;
+  if (!pts || !n || (Math.abs(n.x || 0) < 1e-9 && Math.abs(n.y || 0) < 1e-9 && n.z > 0)) return pts;
+  if (e.type === 'LINE') return pts; // LINE já vem em coordenadas do desenho
+  return pts.map(p => ocsParaWcsDXF({ x: p.x, y: p.y, z: e.elevation || 0 }, n));
+}
+function pontosEntidadeDXFOcs(e) {
   switch (e.type) {
     case 'LINE': return e.vertices;
     case 'LWPOLYLINE':
@@ -10410,7 +10432,7 @@ const BLOCOS_CONEXAO_DXF = {
 };
 const SUBTIPO_OUTRA_DXF = { 'A-X':'Cruzeta','A-XR':'Cruzeta de redução','A-L':'Luva','A-LC':'Luva','A-LM':'Luva','A-AD':'Adaptador',
   'A-RD':'Redução','A-RDF':'Redução','A-LTR':'Colar/tomada','A-LTRF':'Colar/tomada','A-LTRM':'Colar/tomada',
-  'A-VD':'Válvula','A-VC':'Válvula','A-HCC':'Hidrante' };
+  'A-VD':'Ventosa','A-VC':'Válvula','A-HCC':'Hidrante' };
 // Como cada tipo aparece no mapa. Registro = X vermelho; cap = ponto laranja (os dois mais
 // importantes, aparecem a partir do zoom 15); curva/tê/outras = pontinhos discretos, só de perto.
 const CONEXAO_INFO = {
@@ -10447,14 +10469,14 @@ function normalizarConexao(p) {
   const b = String(p.bloco || '').toUpperCase().trim();
   const cod = String(p.codigo || '').trim();
   const tipo = String(p.tipo || '');
-  if (p._conexao !== 'registro' && !/^A-RD/.test(b) && /^R[CO][A-Z]/i.test(cod)) {
+  if (p._conexao !== 'registro' && !/^A-RD/.test(b) && (/^R[CO][A-Z]/i.test(cod) || b === 'DESCARGA')) {
     p._conexao = 'registro'; p.tipo = 'Registro'; return p;
   }
   if (p._conexao === 'registro') return p;
   let esp = null;
   if (/BOOSTER/i.test(b + ' ' + cod + ' ' + tipo) || /BOMBEAMENTO/i.test(p.material || '')) esp = 'booster';
   else if (/VRP|REDUTORA/i.test(b + ' ' + cod + ' ' + tipo)) esp = 'vrp';
-  else if (/^MACRO|MACMED|MACROMED/i.test(cod) || /^MACRO|^A-MED\b/.test(b) || /^macromedidor$/i.test(tipo)) esp = 'macro';
+  else if (/^MACRO|MACMED|MACROMED/i.test(cod) || /^MACRO|MAROMED|^A-MED\b/.test(b) || /^macromedidor$/i.test(tipo)) esp = 'macro'; // "Maromedor Con. Aurora" (Içara)
   if (esp) {
     p._conexao = 'especial'; p._especial = esp; p.tipo = ROTULO_ESPECIAL[esp];
     if (esp === 'macro' && /ELETRO/i.test(cod)) p.subtipo = 'eletromagnético';
@@ -10467,7 +10489,12 @@ function normalizarConexao(p) {
     if (!t && /^A-C(22|45|90)/.test(base)) t = 'curva';
     if (!t && (/ - CAP$/.test(b) || /^CAP\d*$/.test(b) || base === 'A-K')) t = 'cap';
     if (!t && / - T$/.test(b)) t = 'te';
-    if (t) { p._conexao = t; p.tipo = CONEXAO_INFO[t].rotulo; }
+    if (!t && / - CURVA/.test(b)) t = 'curva';
+    if (t) { p._conexao = t; p.tipo = CONEXAO_INFO[t].rotulo; return p; }
+    // nomes certos de peças "outras"
+    if (b === 'A-VD' || /^VENTOSA/i.test(cod)) p.tipo = 'Ventosa';
+    else if (/^HIDRANTE/i.test(cod)) p.tipo = 'Hidrante';
+    else if (/ - REDUTOR/.test(b)) p.tipo = 'Redução';
   }
   return p;
 }
@@ -10482,7 +10509,7 @@ function dnDoCodigoConexao(codigo) {
 // Layers do CAD que têm linhas mas NÃO são tubo: o próprio desenho das peças, cotas de
 // amarração, textos e os rótulos de trecho. Antes entravam na rede como "sem diâmetro".
 // Vale só como SUGESTÃO inicial: na prévia cada layer tem uma caixinha para entrar ou não.
-const LAYERS_DXF_NAO_REDE = /CONEX|AMARRA|TEXTO|TXT|COTA|DIMENS|TRECHO|CHAMAD|LEADER|ANOTA|SETA|LEGENDA|CARIMBO|MOLDURA|SELO|LOTE|QUADRA|MEIO.?FIO|EDIFIC|DEFPOINTS/i;
+const LAYERS_DXF_NAO_REDE = /CONEX|AMARRA|AMARA|TEXTO|TXT|COTA|DIMENS|TRECHO|CHAMAD|LEADER|ANOTA|SETA|LEGENDA|CARIMBO|MOLDURA|SELO|LOTE|QUADRA|MEIO.?FIO|EDIFIC|DEFPOINTS/i;
 // Se até esta fração dos objetos cair fora de SC, são só desenhos soltos: descarta e deixa
 // importar. Acima disso, quase certo que o sistema de coordenadas está errado — bloqueia.
 const DXF_FRACAO_MAX_FORA_SC = 0.05;
@@ -10500,6 +10527,7 @@ function converterDXFParaGeoJSON(parsed, crs, atributos, escolhaLayers) {
   const conexoes = {};
   const foraPorLayer = {};
   let foraDeSC = 0, totalLinhas = 0;
+  const tubosCad = []; // pontos de cada tubo incluído, em coordenadas do CAD (para os textos abaixo)
   const paraLatLng = (x, y) => { const [lng, lat] = proj4(crs, 'EPSG:4326', [x, y]); return [Number(lng.toFixed(7)), Number(lat.toFixed(7))]; };
   const foraSC = ([lng, lat]) => !(lat > -29.6 && lat < -25.8 && lng > -54 && lng < -48.3);
   (parsed.entities || []).forEach(e => {
@@ -10510,7 +10538,9 @@ function converterDXFParaGeoJSON(parsed, crs, atributos, escolhaLayers) {
       const at = { ...at0, CODIGO: at0.CODIGO || ['CODIG1','CODIG2','CODIG3','CODIG4'].map(k => at0[k]).find(v => v) || '' };
       const tipo = tipoConexaoDXF(e.name, layer, at.CODIGO);
       if (!tipo || !e.position || !isFinite(e.position.x) || !isFinite(e.position.y)) { ignorados[e.type] = (ignorados[e.type] || 0) + 1; return; }
-      const c = paraLatLng(e.position.x, e.position.y);
+      const posW = ocsParaWcsDXF(e.position, e.extrusionDirection); // bloco espelhado/virado no CAD
+      const espelhado = !!(e.extrusionDirection && e.extrusionDirection.z < 0);
+      const c = paraLatLng(posW.x, posW.y);
       if (foraSC(c)) { foraDeSC++; foraPorLayer[layer] = (foraPorLayer[layer] || 0) + 1; return; } // peça solta fora de SC: descartada
       const bloco = String(e.name || '');
       const dn = dnDoCodigoConexao(at.CODIGO);
@@ -10520,7 +10550,7 @@ function converterDXFParaGeoJSON(parsed, crs, atributos, escolhaLayers) {
       if (at.CODIGO) props.codigo = at.CODIGO;
       if (dn) props.DN = dn;
       if (at.MATERIAL) props.material = at.MATERIAL;
-      if (typeof e.rotation === 'number') props.rotacao = Math.round(e.rotation * 10) / 10;
+      if (typeof e.rotation === 'number') props.rotacao = Math.round((espelhado ? 180 - e.rotation : e.rotation) * 10) / 10; // espelhado: ângulo também espelha
       normalizarConexao(props);
       features.push({ type:'Feature', properties: props, geometry: { type:'Point', coordinates: c } });
       conexoes[props._conexao] = (conexoes[props._conexao] || 0) + 1;
@@ -10545,9 +10575,51 @@ function converterDXFParaGeoJSON(parsed, crs, atributos, escolhaLayers) {
     if (corCAD) props._corKml = corCAD;
     features.push({ type:'Feature', properties: props, geometry: { type:'LineString', coordinates: coords } });
     totalLinhas++;
+    tubosCad.push(pts);
     const chave = dn ? String(dn) : layer;
     porDN[chave] = porDN[chave] || { dn, layer, n: 0, m: 0 };
     porDN[chave].n++; porDN[chave].m += compM;
+  });
+  // Macro / VRP / booster que o cadastro desenhou com LINHAS SOLTAS + um texto ("Macromedidor",
+  // "Válvula redutora de pressão DN75"), sem bloco. Em Içara são 11 textos assim (2026-12-01).
+  // Vira uma peça no ponto da rede mais próximo do texto (até 30 m), marcada como posição
+  // aproximada — só quando não há um bloco do mesmo tipo a menos de 60 m.
+  const ESPECIAL_POR_TEXTO = [[/redutora\s+de\s+press|\bVRP\b/i, 'vrp'], [/booster/i, 'booster'], [/macro\s*medidor|\bmacro\b/i, 'macro']];
+  const espBloco = features.filter(f => f.properties._conexao === 'especial');
+  const espTexto = [];
+  (parsed.entities || []).forEach(e => {
+    if (e.type !== 'TEXT' && e.type !== 'MTEXT') return;
+    const bruto = String(e.text || '').replace(/\\P/g, ' ').replace(/\\[A-Za-z][^;]*;|[{}]/g, '').replace(/\s+/g, ' ').trim();
+    const achado = ESPECIAL_POR_TEXTO.find(([re]) => re.test(bruto));
+    if (!achado || bruto.length > 80) return;
+    const esp = achado[1];
+    const q0 = e.position || e.startPoint;
+    if (!q0 || !isFinite(q0.x) || !isFinite(q0.y)) return;
+    const q = ocsParaWcsDXF(q0, e.extrusionDirection);
+    // ponto da rede mais próximo do texto
+    let best = Infinity, bx = 0, by = 0;
+    tubosCad.forEach(pts => {
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i], dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
+        let t = L ? ((q.x - a.x) * dx + (q.y - a.y) * dy) / L : 0; t = Math.max(0, Math.min(1, t));
+        const px = a.x + t * dx, py = a.y + t * dy, d = Math.hypot(px - q.x, py - q.y);
+        if (d < best) { best = d; bx = px; by = py; }
+      }
+    });
+    if (best > 30) return;
+    const c = paraLatLng(bx, by);
+    if (foraSC(c)) return;
+    const perto = (lista, m) => lista.some(f => f.properties._especial === esp &&
+      distanciaMetros(c[1], c[0], f.geometry.coordinates[1], f.geometry.coordinates[0]) < m);
+    if (perto(espBloco, 60) || perto(espTexto, 30)) return;
+    const dn = (bruto.match(/DN\s*(\d+)/i) || [])[1];
+    const props = { name: bruto, _conexao: 'especial', _especial: esp, tipo: ROTULO_ESPECIAL[esp], _textoCad: true,
+      codigo: bruto, bloco: '(texto do CAD)', layer_cad: e.layer || '', aproximado: 'posição pelo texto do CAD, a ' + Math.round(best) + ' m' };
+    if (dn) props.DN = dn;
+    if (esp === 'macro' && /eletromagn/i.test(bruto)) props.subtipo = 'eletromagnético';
+    const ft = { type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: c } };
+    features.push(ft); espTexto.push(ft);
+    conexoes.especial = (conexoes.especial || 0) + 1;
   });
   const totalConexoes = Object.values(conexoes).reduce((a, b) => a + b, 0);
   const totalObjetos = totalLinhas + totalConexoes + foraDeSC;
@@ -10574,7 +10646,7 @@ function svgXConexao(cor, tam) {
 // Símbolo da peça: X para registro, ponto colorido para as demais.
 // Registros de DESCARGA — no CAD têm seta (blocos A-GD e A-GDA): a seta aponta para um lado do tubo, e
 // esse lado sai da rotação do bloco.
-const BLOCOS_REGISTRO_SETA = new Set(['A-GD', 'A-GDA']);
+const BLOCOS_REGISTRO_SETA = new Set(['A-GD', 'A-GDA', 'DESCARGA']); // DESCARGA: bloco solto, sem atributos (Içara)
 function registroComSeta(p) { return !!(p && BLOCOS_REGISTRO_SETA.has(String(p.bloco || '').toUpperCase())); }
 // Rotação do bloco no CAD (graus, anti-horário a partir do leste) → rotação na tela
 // (SVG gira no sentido horário). Assim o X fica sempre "×" em relação ao tubo, e o
@@ -10633,13 +10705,14 @@ function iconeLegendaConexao(tipo) {
   return '<span style="display:inline-block;width:' + d + 'px;height:' + d + 'px;border-radius:50%;background:' + info.cor + ';border:1px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.15)"></span>';
 }
 function popupConexao(p, rodape) {
+  const aviso = p && p._textoCad ? '<br><small style="color:var(--amber)">Posição aproximada: no CAD está desenhado com linhas soltas + texto, sem bloco</small>' : '';
   // Registro com seta no CAD (A-GD/A-GDA) = registro de descarga (definido pelo Lourenço, 2026-11-27)
   const tipo = (p._conexao === 'registro' && registroComSeta(p) ? 'Registro de descarga' : (p.tipo || (CONEXAO_INFO[p._conexao] || {}).rotulo || 'Peça')) + (p.subtipo ? ' ' + p.subtipo : '');
   return '<b>' + escHtml(tipo) + (p.DN ? ' DN ' + escHtml(p.DN) : '') + '</b>' +
     (p.codigo ? '<br><small>Código: ' + escHtml(p.codigo) + '</small>' : '') +
     (p.material && !/^registros?$/i.test(p.material) ? '<br><small>Material: ' + escHtml(p.material) + '</small>' : '') +
     (p.bloco ? '<br><small style="color:#888">Bloco ' + escHtml(p.bloco) + (p.layer_cad && !/CONEX/i.test(p.layer_cad) ? ' · layer ' + escHtml(p.layer_cad) : '') + '</small>' : '') +
-    (rodape || '');
+    aviso + (rodape || '');
 }
 // Monta, para UM mapa, o grupo das peças de uma camada de rede: um sub-grupo por tipo, que
 // entra/sai do mapa conforme o filtro do painel Redes e o zoom (peça demais de longe vira borrão).
@@ -16873,7 +16946,7 @@ function setor_montarGrafo(features, tol, insercoes) {
   const tubosFt = [], pecasFt = [];
   features.forEach(ft => {
     if (!ft || !ft.geometry) return;
-    if (ehFeatureConexao(ft)) pecasFt.push(ft);
+    if (ehFeatureConexao(ft)) { if (!ft.properties._textoCad) pecasFt.push(ft); } // peça pelo texto do CAD: posição aproximada, fica fora do grafo
     else if (ft.geometry.type === 'LineString') tubosFt.push({ ft, coords: ft.geometry.coordinates });
     else if (ft.geometry.type === 'MultiLineString') ft.geometry.coordinates.forEach(c => tubosFt.push({ ft, coords: c }));
   });

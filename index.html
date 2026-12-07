@@ -984,7 +984,7 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
             <b>Dividir</b> = DMC com mais de 30 km de rede ou mais de 5.000 ligações. "Verificar" = só a extensão aproximada (percorrida em campanhas) passa de 30 km — falta o contorno ou a rede para calcular a extensão real.
           </p>
           <p style="font-size:10px;color:var(--text3);margin-top:4px">
-            Importar planilha: atualiza ligações/situação dos DMCs já cadastrados (casando pela Sigla DMC) e adiciona os que ainda não existem — nada é apagado. Município novo é criado automaticamente com coordenada obtida por nome (marcada para conferência).
+            Importar planilha: atualiza ligações, situação, macromedidor, supervisório, cód. GIS e data de atualização (célula vazia não apaga nada; a extensão de rede é a do app) dos DMCs já cadastrados (casando pela Sigla DMC) e adiciona os que ainda não existem — nada é apagado. Município novo é criado automaticamente com coordenada obtida por nome (marcada para conferência).
           </p>
         </div>
 
@@ -2088,6 +2088,21 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
   </div>
 </div>
 
+<!-- Modal: DMCs com macromedidor instalado que não estão na Gestão de Ativos (após importar) -->
+<div class="modal-overlay" id="modal-macro-ativos-faltando">
+  <div class="modal" style="max-width:620px">
+    <div class="modal-header">
+      <h3><i class="ti ti-alert-triangle" style="color:var(--amber)"></i> <span id="macro-ativos-faltando-titulo">DMCs fora da Gestão de Ativos</span></h3>
+      <button class="modal-close" onclick="closeModal('modal-macro-ativos-faltando')"><i class="ti ti-x"></i></button>
+    </div>
+    <div id="macro-ativos-faltando-corpo"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+      <button class="btn" onclick="macro_baixarDMCsFaltandoNaGestaoAtivos()"><i class="ti ti-file-spreadsheet"></i> Baixar lista</button>
+      <button class="btn primary" onclick="closeModal('modal-macro-ativos-faltando')">Fechar</button>
+    </div>
+  </div>
+</div>
+
 <!-- Modal: editar um DMC a partir da tabela de Gestão → Cidades e DMCs -->
 <div class="modal-overlay" id="modal-editar-dmc">
   <div class="modal" style="max-width:480px">
@@ -2314,7 +2329,7 @@ const DMC_SEM_DMC = 'Sem DMC';
 // funcionando sem precisar de uma migração manual separada.
 function normalizarDMC(d) {
   if (typeof d === 'string') {
-    return { nome: d, sigla:'', ligacoes:null, situacao:null, extensaoRede:null, extensaoPercorrida:null, codigoGis:null, ultimaAtualizacao:null, corPersonalizada:null, nomeFeatureKml:null, macromedidor:null, supervisorio:null, fpDisponivel:false, curvaAlteracao:null, macroCadastroAtivos:false };
+    return { nome: d, sigla:'', ligacoes:null, situacao:null, extensaoRede:null, extensaoPercorrida:null, codigoGis:null, ultimaAtualizacao:null, corPersonalizada:null, nomeFeatureKml:null, macromedidor:null, supervisorio:null, fpDisponivel:false, curvaAlteracao:null, macroCadastroAtivos:false, pontosPressao:null, volumeMedioMensal:null, vazaoMediaMensal:null };
   }
   return {
     nome: d.nome || '', sigla: d.sigla || '', ligacoes: (d.ligacoes ?? null),
@@ -2339,6 +2354,11 @@ function normalizarDMC(d) {
     // Macromedidor cadastrado no sistema Gestão de Ativos - DIPEO (marcação manual;
     // bloqueada só quando o macromedidor é "Não instalado").
     macroCadastroAtivos: d.macroCadastroAtivos === true,
+    // Indicadores (2026-12-07): preenchidos à mão no Editar por enquanto; depois virão da
+    // Macromedição. NÃO são importados da planilha Controle DMC (decisão do Lourenço).
+    pontosPressao: (d.pontosPressao != null && d.pontosPressao !== '' && isFinite(Number(d.pontosPressao))) ? Number(d.pontosPressao) : null,
+    volumeMedioMensal: (d.volumeMedioMensal != null && d.volumeMedioMensal !== '' && isFinite(Number(d.volumeMedioMensal))) ? Number(d.volumeMedioMensal) : null,
+    vazaoMediaMensal: (d.vazaoMediaMensal != null && d.vazaoMediaMensal !== '' && isFinite(Number(d.vazaoMediaMensal))) ? Number(d.vazaoMediaMensal) : null,
     // Registro de segurança (2026-11-24): quem fez a última alteração da CURVA deste DMC
     // { em: ms, uid, nome, email, acao: 'editada'|'criada'|'renomeada'|'juntada' }.
     // Mostrado só no pop-up Editar da Gestão.
@@ -11964,6 +11984,11 @@ function abrirEditarDMC(cidadeId, idx) {
         (S.situacoesDMC || []).map(s => '<option value="' + escHtml(s) + '"' + (d.situacao === s ? ' selected' : '') + '>' + escHtml(s) + '</option>').join('') + '</select></div>' +
       '<div class="field" style="width:130px"><label>Ligações</label><input id="edit-dmc-ligacoes" type="number" min="0" value="' + (d.ligacoes ?? '') + '" style="' + inp + '"></div>' +
     '</div>' +
+    '<div style="display:flex;gap:10px">' +
+      '<div class="field" style="flex:1"><label>Pontos de pressão</label><input id="edit-dmc-ppressao" type="number" min="0" step="1" value="' + (d.pontosPressao ?? '') + '" style="' + inp + '"></div>' +
+      '<div class="field" style="flex:1"><label>Volume médio mensal (m³)</label><input id="edit-dmc-volmed" type="number" min="0" step="any" value="' + (d.volumeMedioMensal ?? '') + '" style="' + inp + '"></div>' +
+      '<div class="field" style="flex:1"><label>Vazão média (m³/h)</label><input id="edit-dmc-vazmed" type="number" min="0" step="any" value="' + (d.vazaoMediaMensal ?? '') + '" style="' + inp + '"></div>' +
+    '</div>' +
     '<div class="field"><label>Cor do contorno no mapa</label><div style="display:flex;gap:5px;flex-wrap:wrap">' +
       PALETA_CORES_DMC.map(cor => '<button type="button" onclick="S._editDMC.cor=\'' + cor + '\';this.parentNode.querySelectorAll(\'button\').forEach(b=>b.style.outline=\'\');this.style.outline=\'2px solid var(--text)\'" style="width:20px;height:20px;border-radius:50%;background:' + cor + ';border:2px solid #fff;box-shadow:0 0 0 1px var(--border);cursor:pointer;padding:0' + (d.corPersonalizada === cor ? ';outline:2px solid var(--text)' : '') + '"></button>').join('') +
       '<button type="button" title="Cor original do KML" onclick="S._editDMC.cor=\'\';this.parentNode.querySelectorAll(\'button\').forEach(b=>b.style.outline=\'\');this.style.outline=\'2px solid var(--text)\'" style="width:20px;height:20px;border-radius:50%;background:repeating-conic-gradient(#ccc 0% 25%, #fff 0% 50%) 50%/6px 6px;border:1px solid var(--border);cursor:pointer;padding:0' + (!d.corPersonalizada ? ';outline:2px solid var(--text)' : '') + '"></button>' +
@@ -12039,6 +12064,8 @@ async function salvarEditarDMC() {
   const sigla = document.getElementById('edit-dmc-sigla').value.trim();
   const situacao = document.getElementById('edit-dmc-situacao').value || null;
   const ligTxt = document.getElementById('edit-dmc-ligacoes').value;
+  const numOuNull = id => { const v = document.getElementById(id)?.value; return v === '' || v == null || !isFinite(Number(v)) ? null : Number(v); };
+  const pontosPressao = numOuNull('edit-dmc-ppressao'), volumeMedioMensal = numOuNull('edit-dmc-volmed'), vazaoMediaMensal = numOuNull('edit-dmc-vazmed');
   const ligacoes = ligTxt === '' ? null : Number(ligTxt);
   const codigoGis = document.getElementById('edit-dmc-gis').value.trim() || null;
   const macromedidor = document.getElementById('edit-dmc-macro').value || null;
@@ -12061,6 +12088,7 @@ async function salvarEditarDMC() {
     const mudouCor = e.cor !== undefined && (e.cor || null) !== (d.corPersonalizada || null);
     d.sigla = sigla; d.situacao = situacao; d.ligacoes = ligacoes;
     d.codigoGis = codigoGis; d.macromedidor = macromedidor; d.supervisorio = supervisorio; d.fpDisponivel = fpDisponivel; d.macroCadastroAtivos = macroCadastroAtivos;
+    d.pontosPressao = pontosPressao; d.volumeMedioMensal = volumeMedioMensal; d.vazaoMediaMensal = vazaoMediaMensal;
     if (mudouCor) d.corPersonalizada = e.cor ? normalizarCorEntrada(e.cor) : null;
     await salvarCidadeFirestore(c);
     if (mudouSituacao || mudouCor) redesenharCamadasComCorAtualizada();
@@ -12109,7 +12137,7 @@ function exportarDMCsTabelaXLSX() {
     return true;
   }).sort((a, b) => textoBusca(a.c.nome).localeCompare(textoBusca(b.c.nome)) || textoBusca(a.d.nome).localeCompare(textoBusca(b.d.nome)));
   if (!linhas.length) { toast('Nada para exportar com esses filtros'); return; }
-  const dados = [['Município', 'Sigla município', 'Regional', 'DMC (nome)', 'Sigla DMC', 'Cód. GIS', 'Situação', 'Macromedidor', 'Na Gestão de Ativos', 'Supervisório', 'FP disponível', 'Ligações', 'Extensão de rede (km)', 'Extensão aproximada?', 'Contorno KML', 'Vazamentos', 'Divisão', 'Motivo']];
+  const dados = [['Município', 'Sigla município', 'Regional', 'DMC (nome)', 'Sigla DMC', 'Cód. GIS', 'Situação', 'Macromedidor', 'Na Gestão de Ativos', 'Supervisório', 'FP disponível', 'Ligações', 'Pontos de pressão', 'Volume médio mensal (m³)', 'Vazão média (m³/h)', 'Extensão de rede (km)', 'Extensão aproximada?', 'Contorno KML', 'Vazamentos', 'Divisão', 'Motivo']];
   linhas.forEach(l => dados.push([
     l.c.nome, l.c.prefixo, l.c.regional || '', l.d.nome, l.d.sigla || '',
     l.d.codigoGis ? (/^[1-9]\d{0,14}$/.test(String(l.d.codigoGis)) ? Number(l.d.codigoGis) : String(l.d.codigoGis)) : '',
@@ -12117,12 +12145,13 @@ function exportarDMCsTabelaXLSX() {
     macroPermiteCadastroAtivos(l.d.macromedidor) ? (l.d.macroCadastroAtivos ? 'Sim' : 'Não') : '',
     l.d.supervisorio === true ? 'Sim' : l.d.supervisorio === false ? 'Não' : '',
     l.d.supervisorio === true ? (l.d.fpDisponivel ? 'Sim' : 'Não') : '',
+    l.d.pontosPressao ?? '', l.d.volumeMedioMensal ?? '', l.d.vazaoMediaMensal ?? '',
     l.d.ligacoes != null ? Number(l.d.ligacoes) : '', l.ext != null ? Math.round(l.ext / 10) / 100 : '', l.ext != null ? (l.extAprox ? 'Sim' : 'Não') : '',
     l.contorno ? 'Sim' : l.contorno === null ? 'Não' : '', l.vaz,
     l.div.nivel === 'dividir' ? 'Dividir' : l.div.nivel === 'verificar' ? 'Verificar' : '', l.div.motivos.join('; ')
   ]));
   const ws = XLSX.utils.aoa_to_sheet(dados);
-  ws['!cols'] = [18, 8, 12, 26, 22, 10, 14, 16, 11, 12, 10, 9, 11, 10, 9, 9, 9, 50].map(w => ({ wch: w }));
+  ws['!cols'] = [18, 8, 12, 26, 22, 10, 14, 16, 11, 12, 10, 9, 10, 12, 11, 9, 11, 10, 9, 9, 9, 50].map(w => ({ wch: w }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'DMCs');
   const hoje = new Date().toISOString().slice(0, 10);
@@ -12753,6 +12782,46 @@ function gerarPrefixoDisponivel(nome, mapaCidades) {
   return base + Date.now().toString(36).slice(-3).toUpperCase();
 }
 
+// Lê macromedidor / supervisório / cód. GIS / última atualização de uma linha da planilha
+// Controle DMC. Cada campo vem null quando a célula está vazia ou inválida (ex.: #VALUE!).
+function lerCamposTecnicosPlanilhaDMC(linha, ix) {
+  const cel = i => (i >= 0 && linha[i] != null && String(linha[i]).trim() !== '') ? linha[i] : null;
+  const r = { macromedidor: null, supervisorio: null, codigoGis: null, ultimaAtualizacao: null };
+  const m = cel(ix.iMacro);
+  if (m != null) {
+    const t = textoBusca(m);
+    r.macromedidor = MACROMEDIDOR_OPCOES.find(o => textoBusca(o) === t)
+      || (t.includes('eletromag') ? 'Eletromagnético' : t.includes('ultra') ? 'Ultrassônico' : t.includes('mecan') ? 'Mecânico'
+        : t.includes('instala') && t.includes('nao') ? 'Não instalado' : t.includes('instala') ? 'Em instalação' : null);
+  }
+  const sp = cel(ix.iSup);
+  if (sp != null) { const t = textoBusca(sp); r.supervisorio = /^(sim|s|yes|true|1)$/.test(t) ? true : /^(nao|n|no|false|0)$/.test(t) ? false : null; }
+  const g = cel(ix.iGis);
+  if (g != null) r.codigoGis = typeof g === 'number' ? String(Math.round(g)) : String(g).trim().replace(/\.0+$/, '');
+  const dt = cel(ix.iAtualiz);
+  if (dt != null) {
+    let ms = null;
+    if (dt instanceof Date) ms = Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate(), 12);
+    else if (typeof dt === 'number' && dt > 20000 && dt < 80000) ms = Math.round((Math.floor(dt) - 25569) * 86400000) + 12 * 3600000; // data serial do Excel (meio-dia, p/ não virar o dia anterior no fuso de Brasília)
+    else { const mm = String(dt).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (mm) ms = Date.UTC(+mm[3], +mm[2] - 1, +mm[1], 12); }
+    if (ms != null && isFinite(ms)) r.ultimaAtualizacao = new Date(ms).toISOString();
+  }
+  return r;
+}
+// Aplica só o que veio preenchido — o resto do DMC fica como está no app.
+function aplicarCamposTecnicosPlanilhaDMC(d, r) {
+  if (r.macromedidor) {
+    d.macromedidor = r.macromedidor;
+    if (!macroPermiteCadastroAtivos(d.macromedidor)) d.macroCadastroAtivos = false;
+  }
+  if (r.supervisorio != null) {
+    d.supervisorio = r.supervisorio;
+    if (r.supervisorio === false) d.fpDisponivel = false;
+  }
+  if (r.codigoGis) d.codigoGis = r.codigoGis;
+  if (r.ultimaAtualizacao) d.ultimaAtualizacao = r.ultimaAtualizacao;
+}
+
 async function processarPlanilhaDMCs(wb) {
   // 1) Acha a aba com os dados de DMC (procura pelo cabeçalho "Sigla DMC" em vez de
   // depender do nome da aba, que pode variar de planilha pra planilha).
@@ -12780,14 +12849,22 @@ async function processarPlanilhaDMCs(wb) {
     }
   }
 
-  // 3) Índices das colunas que vamos realmente usar (o resto da planilha é ignorado,
-  // como combinamos: só Ligações, Situação, Sigla DMC, Nome DMC e Município importam).
+  // 3) Índices das colunas que vamos realmente usar: Município, Nome/Sigla DMC, Ligações,
+  // Situação e (desde 2026-12-07) Macromedidor, Supervisório, cód GIS e última atualização.
   const iMun = acharColuna(headerDMCs, ['Municipio', 'Município']);
-  const iRegional = acharColuna(headerDMCs, ['Regional']);
+  // A planilha Controle DMC chama a coluna da regional de "A planilha"
+  const iRegional = acharColuna(headerDMCs, ['Regional', 'A planilha', 'Agência', 'Agencia']);
   const iNomeDMC = acharColuna(headerDMCs, ['Nome DMC']);
   const iSiglaDMC = acharColuna(headerDMCs, ['Sigla DMC']);
   const iLigacoes = acharColuna(headerDMCs, ['Ligações', 'Ligacoes']);
   const iSituacao = acharColuna(headerDMCs, ['Situação', 'Situacao']);
+  // Campos do cadastro técnico (2026-12-07). Célula vazia = mantém o que está no app.
+  // A extensão de rede NÃO é importada (o app calcula pela curva; a planilha só copiava).
+  // Pontos de pressão / volume / vazão também não (virão da Macromedição).
+  const iMacro = acharColuna(headerDMCs, ['Macromedidor']);
+  const iSup = acharColuna(headerDMCs, ['Supervisório', 'Supervisorio']);
+  const iGis = acharColuna(headerDMCs, ['cód GIS', 'cod GIS', 'Código GIS', 'Codigo GIS', 'Cód. GIS']);
+  const iAtualiz = acharColuna(headerDMCs, ['última atualização', 'ultima atualizacao', 'Última Atualização']);
   if (iMun < 0 || iSiglaDMC < 0) { toast('A planilha precisa ter as colunas "Municipio" e "Sigla DMC"'); return; }
 
   // Mapa de trabalho local (id → objeto da cidade) — TUDO daqui pra frente lê/escreve
@@ -12850,6 +12927,7 @@ async function processarPlanilhaDMCs(wb) {
 
   linhasDMCs.forEach((linha, i) => {
     const numLinha = i + 2; // +2 porque a linha 1 é cabeçalho e arrays começam em 0
+    if (!linha || linha.every(v => v == null || String(v).trim() === '')) return; // linha vazia (fim da planilha): ignora sem avisar
     const municipioRaw = linha[iMun];
     const siglaDMCRaw = linha[iSiglaDMC];
     if (!municipioRaw || !siglaDMCRaw) { ignoradas.push({linha:numLinha, motivo:'sem Município ou Sigla DMC'}); return; }
@@ -12861,6 +12939,7 @@ async function processarPlanilhaDMCs(wb) {
     const nomeDMCPlanilha = (iNomeDMC>=0 && linha[iNomeDMC]) ? String(linha[iNomeDMC]).trim() : '';
     const ligacoes = (iLigacoes>=0 && linha[iLigacoes]!=null && linha[iLigacoes]!=='') ? Number(linha[iLigacoes]) : null;
     const situacao = (iSituacao>=0 && linha[iSituacao]) ? String(linha[iSituacao]).trim() : null;
+    const tec = lerCamposTecnicosPlanilhaDMC(linha, { iMacro, iSup, iGis, iAtualiz });
 
     // Casa o DMC dentro da cidade pela Sigla DMC (chave estável). Se não achar por
     // sigla, tenta casar pelo NOME (normalizado) — importante para DMCs que já tinham
@@ -12880,7 +12959,7 @@ async function processarPlanilhaDMCs(wb) {
       // em vazamentos registrados, e trocar sozinho quebraria esse vínculo.
       if (ligacoes != null && !isNaN(ligacoes)) dmc.ligacoes = ligacoes;
       if (situacao) dmc.situacao = situacao;
-      dmc.ultimaAtualizacao = new Date().toISOString();
+      aplicarCamposTecnicosPlanilhaDMC(dmc, tec);
       atualizados++;
     } else {
       // Novo — usa o Nome DMC da planilha; se vier vazio, usa a própria Sigla DMC
@@ -12889,7 +12968,8 @@ async function processarPlanilhaDMCs(wb) {
       novoDMC.sigla = siglaDMC;
       if (ligacoes != null && !isNaN(ligacoes)) novoDMC.ligacoes = ligacoes;
       if (situacao) novoDMC.situacao = situacao;
-      novoDMC.ultimaAtualizacao = new Date().toISOString();
+      aplicarCamposTecnicosPlanilhaDMC(novoDMC, tec);
+      if (!novoDMC.ultimaAtualizacao) novoDMC.ultimaAtualizacao = new Date().toISOString();
       const semDmcIdx = c.dmcs.findIndex(d => d.nome === DMC_SEM_DMC);
       if (semDmcIdx >= 0) c.dmcs.splice(semDmcIdx, 0, novoDMC); else c.dmcs.push(novoDMC);
       adicionados++;
@@ -12906,7 +12986,7 @@ async function processarPlanilhaDMCs(wb) {
   }
   renderManage();
 
-  let resumo = `✓ Importação concluída: ${atualizados} DMC(s) atualizado(s), ${adicionados} adicionado(s)`;
+  let resumo = `✓ Importação concluída: ${atualizados} DMC(s) atualizado(s), ${adicionados} adicionado(s) (ligações, situação, macromedidor, supervisório, cód. GIS e data)`;
   if (cidadesCriadas.length) resumo += `, ${cidadesCriadas.length} cidade(s) nova(s) criada(s) automaticamente`;
   if (ignoradas.length) resumo += `, ${ignoradas.length} linha(s) ignorada(s)`;
   toast(resumo);
@@ -14123,6 +14203,66 @@ function macro_renderPreviaImportacao(inicial) {
     (!M.carregado ? '<br><span style="color:var(--amber)">Atenção: o cadastro atual não foi carregado — abra a aba Macromedição antes, para não duplicar sugestões.</span>' : '');
   document.getElementById('btn-macro-imp-confirmar').disabled = !sel.length || !M.carregado;
 }
+// Depois de importar a Gestão de Ativos: liga a marca "macromedidor cadastrado na Gestão
+// de Ativos - DIPEO" nos DMCs que aparecem em algum ponto de água da planilha (todas as
+// agências, não só as importadas). Casa pelo Cód. GIS do DMC; sem código, pelo nome do DMC
+// no mesmo município (prefixo "XXX-DMC"). Só liga — nunca desliga uma marca já feita.
+// No fim mostra os DMCs com macromedidor instalado que não foram achados lá.
+async function macro_marcarDMCsNaGestaoAtivos(pontos) {
+  const gisSet = new Set(), nomesPorCidade = {};
+  (pontos || []).forEach(p => {
+    const g = String(p.codigoDmcGis || '').trim().replace(/\.0+$/, '');
+    if (g) gisSet.add(g);
+    if (p.dmcAtivos) {
+      const c = macro_cidadePorPrefixoDMC(p.dmcAtivos);
+      const k = c ? c.id : '*';
+      (nomesPorCidade[k] = nomesPorCidade[k] || new Set()).add(macro_nucleoNomeDMC(p.dmcAtivos));
+    }
+  });
+  const instalados = ['Ultrassônico', 'Eletromagnético', 'Mecânico'];
+  let marcados = 0;
+  const naoAchados = [];
+  for (const c of S.cidades) {
+    let mudou = false;
+    for (const d of (c.dmcs || [])) {
+      if (!d || d.nome === DMC_SEM_DMC) continue;
+      const g = String(d.codigoGis || '').trim();
+      const nomes = nomesPorCidade[c.id];
+      const achou = (g && gisSet.has(g)) || (!!nomes && (nomes.has(macro_nucleoNomeDMC(d.nome)) || (d.sigla && nomes.has(macro_nucleoNomeDMC(d.sigla)))));
+      if (achou) {
+        if (!d.macroCadastroAtivos && macroPermiteCadastroAtivos(d.macromedidor)) { d.macroCadastroAtivos = true; mudou = true; marcados++; }
+      } else if (instalados.includes(d.macromedidor)) {
+        naoAchados.push({ cidade: c.nome, nome: d.nome, gis: d.codigoGis || '', macro: d.macromedidor });
+      }
+    }
+    if (mudou) { try { await salvarCidadeFirestore(c); } catch (e) { console.warn('Gestão de Ativos → DMC', c.id, e); } }
+  }
+  if (marcados) toast('✓ ' + marcados + ' DMC(s) marcados como cadastrados na Gestão de Ativos');
+  macro_mostrarDMCsFaltandoNaGestaoAtivos(naoAchados);
+}
+function macro_mostrarDMCsFaltandoNaGestaoAtivos(lista) {
+  const el = document.getElementById('macro-ativos-faltando-corpo');
+  if (!el) return;
+  if (!lista.length) { toast('Todos os DMCs com macromedidor instalado foram encontrados na Gestão de Ativos'); return; }
+  lista.sort((a, b) => compararNomesAlfabetica(a.cidade, b.cidade) || compararNomesAlfabetica(a.nome, b.nome));
+  el.innerHTML = '<p style="font-size:12.5px;color:var(--text2);margin:0 0 10px">Estes DMCs têm macromedidor instalado na Gestão de DMCs, mas nenhum ponto de água da Gestão de Ativos - DIPEO tem o Cód. GIS (ou o nome) deles. Falta cadastrar lá, ou o código está diferente.</p>' +
+    '<div style="max-height:55vh;overflow:auto"><table class="data-table"><thead><tr><th>Município</th><th>DMC</th><th>Cód. GIS</th><th>Macromedidor</th></tr></thead><tbody>' +
+    lista.map(x => '<tr><td>' + escHtml(x.cidade) + '</td><td style="font-weight:600">' + escHtml(x.nome) + '</td><td style="font-family:monospace;font-size:11px">' + (x.gis ? escHtml(x.gis) : '<span style="color:var(--amber)">sem código</span>') + '</td><td>' + escHtml(x.macro) + '</td></tr>').join('') +
+    '</tbody></table></div>';
+  document.getElementById('macro-ativos-faltando-titulo').textContent = lista.length + ' DMC(s) com macromedidor fora da Gestão de Ativos';
+  S._macroAtivosFaltando = lista;
+  openModal('modal-macro-ativos-faltando');
+}
+function macro_baixarDMCsFaltandoNaGestaoAtivos() {
+  const lista = S._macroAtivosFaltando || [];
+  if (!lista.length || typeof XLSX === 'undefined') return;
+  const ws = XLSX.utils.aoa_to_sheet([['Município', 'DMC', 'Cód. GIS', 'Macromedidor'], ...lista.map(x => [x.cidade, x.nome, x.gis, x.macro])]);
+  ws['!cols'] = [{ wch: 20 }, { wch: 36 }, { wch: 10 }, { wch: 16 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Faltando');
+  XLSX.writeFile(wb, 'DMCs_fora_da_Gestao_de_Ativos_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+}
+
 async function macro_confirmarImportacao() {
   const L = S._macroImport, M = macro_estado();
   if (!L || !M.carregado) return;
@@ -14178,6 +14318,8 @@ async function macro_confirmarImportacao() {
     S._macroImport = null;
     toast(sel.length + ' macros importados.');
     await macro_carregar(true);
+    // Marca nos DMCs (Gestão → Cidades e DMCs) quem está cadastrado na Gestão de Ativos
+    await macro_marcarDMCsNaGestaoAtivos(L.pontos);
   } catch (e) {
     console.error('macro_confirmarImportacao', e);
     alert(e && e.code === 'permission-denied'

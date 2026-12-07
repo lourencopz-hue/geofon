@@ -17022,8 +17022,11 @@ function setor_montarGrafo(features, tol, insercoes) {
   pecasFt.forEach(ft => {
     const p = ft.properties, c = ft.geometry.coordinates;
     if (!isFinite(c[0]) || !isFinite(c[1])) return;
-    const op = setor_tipoOperavel(p);
-    pecas.push({ id: pecas.length, xy: proj(c), ll: [c[1], c[0]], props: p, tipo: p._conexao, operavel: op, liga: 0, terminal: !op && setor_pecaTerminal(p), dns: setor_dnsPeca(p) });
+    // Peça especial do cadastro substituída (movida à mão ou trocada pela da planilha): fica como
+    // peça fixa, a água passa, para não haver duas peças no mesmo lugar
+    const neutra = insercoes && insercoes.neutros && insercoes.neutros.has(setor_chaveLL([c[1], c[0]]));
+    const op = neutra ? null : setor_tipoOperavel(p);
+    pecas.push({ id: pecas.length, xy: proj(c), ll: [c[1], c[0]], props: p, tipo: p._conexao, operavel: op, liga: 0, terminal: !op && !neutra && setor_pecaTerminal(p), dns: setor_dnsPeca(p), neutra });
   });
   insR.pecas.forEach(ip => pecas.push({ id: pecas.length, xy: proj([ip.lng, ip.lat]), ll: [ip.lat, ip.lng], props: ip.props, tipo: 'insercao', operavel: ip.operavel, liga: 0, elem: ip.elem, dns: [] }));
 
@@ -17061,19 +17064,6 @@ function setor_montarGrafo(features, tol, insercoes) {
   const raiz = (x) => { while (pai[x] !== x) { pai[x] = pai[pai[x]]; x = pai[x]; } return x; };
   const unir = (a, b) => { const ra = raiz(a), rb = raiz(b); if (ra !== rb) pai[ra] = rb; };
   tubos.forEach(t => unir(t.a, t.b));
-  // A ponta de um tubo entra numa peça só: a mais perto (empate de até 0,3 m liga as duas).
-  // Antes ligava em todas a até 3,5 m e juntava redes paralelas próximas (Içara: PVC DN50 e
-  // PEAD DE110 a ~3 m, cada uma com seu tê no cruzamento).
-  pontas.forEach(e => {
-    const cand = [];
-    vizinhos(e.xy, Math.max(tol.r0, tol.r1)).forEach(([k, o, d]) => {
-      if (k === 'e') { if (o.id > e.id && o.tubo !== e.tubo && d <= tol.r0) { unir(e.id, o.id); e.liga++; o.liga++; } }
-      else if (!o.operavel && !o.terminal && d <= tol.r1 && !bloqueado(e.xy, o.xy)) cand.push([o, d]);
-    });
-    if (!cand.length) return;
-    const dMin = Math.min(...cand.map(c => c[1]));
-    cand.forEach(([o, d]) => { if (d <= dMin + 0.3) { unir(e.id, E + o.id); e.liga++; o.liga++; o.nPontas = (o.nPontas || 0) + 1; } });
-  });
   // Cap e hidrante fecham UMA saída: a ponta de um tubo ou, direto, a saída de um tê/curva.
   // Ligam numa coisa só e nunca juntam redes diferentes. Ordem de preferência: ponta de DN
   // compatível, peça de DN compatível (cap PEAD DE110 colado no tê PEAD), ponta de outro DN,
@@ -17088,6 +17078,29 @@ function setor_montarGrafo(features, tol, insercoes) {
       else if (o !== p && !o.operavel && !o.terminal && d <= tol.r2 && !bloqueado(p.xy, o.xy)) consid(k, o, d, p.dns.length && o.dns.length && setor_dnPecasCompat(p.dns, o.dns) ? 1 : 3);
     });
     if (!best) return;
+    p._escolha = best;
+    if (best.k === 'e') best.o.fechadaPor = p; // ponta fechada por este cap
+  });
+  // A ponta de um tubo entra numa peça só: a mais perto (empate de até 0,3 m liga as duas).
+  // Antes ligava em todas a até 3,5 m e juntava redes paralelas próximas (Içara: PVC DN50 e
+  // PEAD DE110 a ~3 m, cada uma com seu tê no cruzamento).
+  pontas.forEach(e => {
+    const cand = [];
+    vizinhos(e.xy, Math.max(tol.r0, tol.r1)).forEach(([k, o, d]) => {
+      if (k === 'e') { if (o.id > e.id && o.tubo !== e.tubo && d <= tol.r0) { unir(e.id, o.id); e.liga++; o.liga++; } }
+      else if (!o.operavel && !o.terminal && d <= tol.r1 && !bloqueado(e.xy, o.xy)) cand.push([o, d]);
+    });
+    // Ponta fechada por cap: o tubo acaba ali. Só pode ligar em peça do mesmo diâmetro (a luva
+    // antes do cap); peça de outro diâmetro é de outra rede (Criciúma: ponta DN 100 com cap
+    // encostada numa curva DN 150).
+    if (e.fechadaPor) { const dnT = tubos[e.tubo].dn; for (let i = cand.length - 1; i >= 0; i--) if (!(cand[i][0].dns.length && dnT && setor_dnCompat(cand[i][0].dns, dnT))) cand.splice(i, 1); }
+    if (!cand.length) return;
+    const dMin = Math.min(...cand.map(c => c[1]));
+    cand.forEach(([o, d]) => { if (d <= dMin + 0.3) { unir(e.id, E + o.id); e.liga++; o.liga++; o.nPontas = (o.nPontas || 0) + 1; } });
+  });
+  // Cap/hidrante: une com o que escolheu acima
+  pecas.forEach(p => {
+    const best = p._escolha; if (!best) return; delete p._escolha;
     if (best.k === 'e') { unir(best.o.id, E + p.id); best.o.liga++; p.liga++; p.pontaTerminal = best.o.id; }
     else { unir(E + best.o.id, E + p.id); best.o.liga++; p.liga++; best.o.nPontas = (best.o.nPontas || 0) + 1; }
   });
@@ -17674,7 +17687,8 @@ function setor_popupValv(v) {
     '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px">' +
       '<button class="btn sm" onclick="setor_definirNormal(' + v.id + ',\'' + (normal === 'A' ? 'F' : 'A') + '\')">' + (normal === 'A' ? 'É normalmente ' + txtF : 'É normalmente ' + txtA) + '</button>' +
       (v.normal ? '<button class="btn sm" onclick="setor_definirNormal(' + v.id + ',\'\')" title="Voltar ao padrão do DXF">Padrão (' + (padraoCAD === 'A' ? txtA : txtF) + ')</button>' : '') + '</div>' +
-    (setor_calibChaveValv(v) && setor_calibDe(setor_calibChaveValv(v)) ? '<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin-top:4px;cursor:pointer"><input type="checkbox"' + (v.calibSit === 'campo' ? ' checked' : '') + ' onchange="setor_definirSitCampo(' + v.id + ',this.checked)"> Conferido em campo</label>' : '');
+    (setor_calibChaveValv(v) && setor_calibDe(setor_calibChaveValv(v)) ? '<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin-top:4px;cursor:pointer"><input type="checkbox"' + (v.calibSit === 'campo' ? ' checked' : '') + ' onchange="setor_definirSitCampo(' + v.id + ',this.checked)"> Conferido em campo</label>' : '') +
+    setor_htmlCompat(v);
   if (booster) {
     const sit = v.elem ? setor_situacaoElem(v.elem) : null;
     html += '<div style="margin-top:6px;font-size:12px;border-top:1px solid var(--border);padding-top:5px"><b>Sentido</b> · ' + setor_txtSentido(o) + '</div>' +
@@ -17907,10 +17921,11 @@ function setor_isoCardHTML() {
   return h;
 }
 
-function setor_selecionarTubo(t) {
+function setor_selecionarTubo(t, latlng) {
   const st = setor_st();
   if (st.modo === 'origem') return; // no modo de marcar origem o clique vai para o mapa
   if (st.modo === 'ligarLado') { setor_concluirLigar(t); return; }
+  if (st.modo === 'moverElem') { setor_concluirMover(t, latlng); return; }
   if (st.ladosSel && st.modo !== 'isolar') { // editando o sentido: clique num tubo de um dos lados troca o papel dele
     const { lados } = setor_ladosAtuais(st.ladosSel.kind, st.ladosSel.id);
     const i = lados.findIndex(l => l.g === t.g);
@@ -17936,7 +17951,7 @@ function setor_selecionarSetor(cid) {
 function setor_cliqueMapa(ev) {
   const st = setor_st();
   if (st.modo === 'isolar') return;
-  if (st.modo === 'ligarLado') { toast('Clique em cima de um tubo (ou em Cancelar)'); return; }
+  if (st.modo === 'ligarLado' || st.modo === 'moverElem') { toast('Clique em cima de um tubo (ou em Cancelar)'); return; }
   if (st.modo !== 'origem' || !st.G) { if (st.sel != null && st.modo !== 'origem') { st.sel = null; setor_limparContorno(); setor_pintar(); setor_render(); } return; }
   st.origens.push({ nome: 'Origem ' + (st.origens.length + 1), tipo: 'res_dist', lat: +ev.latlng.lat.toFixed(6), lng: +ev.latlng.lng.toFixed(6) });
   st.modo = '';
@@ -18144,7 +18159,7 @@ function setor_calibGravar(chave, campos, base) {
   const st = setor_st(); const c = st.doc.calib;
   const r = Object.assign({}, c[chave] || {}, base || {}, campos);
   Object.keys(r).forEach(k => { if (r[k] === undefined || r[k] === null || r[k] === '' || r[k] === false) delete r[k]; });
-  const util = r.normal || (r.sentido && r.sentido.length) || r.obs || r.ignorar || r.confirmado || r.sit;
+  const util = r.normal || (r.sentido && r.sentido.length) || r.obs || r.ignorar || r.confirmado || r.sit || (r.pos && r.pos.length) || (r.vinc && r.vinc.length);
   if (!util) delete c[chave];
   else { r.em = new Date().toISOString(); r.por = S.user?.email || ''; c[chave] = r; }
   setor_gravarDoc();
@@ -18157,7 +18172,14 @@ function setor_calibBaseValv(v) {
 function setor_aplicarCalib() {
   const st = setor_st(), G = st.G, calib = st.doc.calib || {};
   const rel = { reconhecidas: 0, mudaram: [], semPar: [], total: 0, campo: 0 };
-  const usado = new Set();
+  const usado = new Set(), jaLigadas = new Set();
+  G.valvulas.forEach(v => {
+    const k = v.props && v.props._calibKey; const r = k && calib[k]; if (!r) return;
+    v.calibKey = k; jaLigadas.add(k);
+    if (r.normal) v.normal = r.normal;
+    if (r.sentido) v.sentidoManual = r.sentido;
+    v.calibSit = r.sit || '';
+  });
   G.valvulas.forEach(v => {
     if (!v.elem) return;
     const r = calib['e_' + v.elem.id]; if (!r) return;
@@ -18169,6 +18191,7 @@ function setor_aplicarCalib() {
     if (r.sit === 'campo') rel.campo++;
     rel.total++;
     if (!k.startsWith('p_') || !r.ll) return;
+    if (jaLigadas.has(k)) { rel.reconhecidas++; return; }
     const xy = G.proj([r.ll[1], r.ll[0]]);
     let best = null;
     G.vizinhos(xy, SETOR_RAIO_CALIB).forEach(([kind, o, d]) => {
@@ -18381,25 +18404,70 @@ function setor_elemsParaRede(features) {
 }
 // Booster, macro e VRP: se o DXF já tem a peça (bloco "especial") a menos de 30 m, usa a do
 // DXF e só dá o nome; senão a peça é inserida no tubo mais perto.
+// Planilha (SA / Gestão de Ativos) x cadastro (peças especiais do DXF):
+//  - O elemento da planilha "fica dono" da peça do cadastro do mesmo tipo: a escolhida à mão
+//    (calib e_<id>.vinc) ou a mais perto a até 30 m. Peça pelo texto do CAD (posição
+//    aproximada, fora do grafo) também pode ser dona, mas aí o elemento é inserido no tubo.
+//  - Elemento movido à mão (e_<id>.pos): é inserido no ponto escolhido e a peça do cadastro dele
+//    é neutralizada (vira peça fixa), para não ficar em dobro.
+//  - Peça só do cadastro movida à mão (calib p_….pos): a original é neutralizada e uma igual é
+//    inserida no ponto escolhido.
+//  - Peça do cadastro sem dono e elemento sem peça do mesmo tipo a até 300 m = possível duplicado
+//    (sugestão de vínculo na tela).
+function setor_chaveLL(ll) { return (+ll[0]).toFixed(7) + ',' + (+ll[1]).toFixed(7); }
 function setor_insercoesElems(features, elems) {
+  const st = setor_st(), calib = (st.doc && st.doc.calib) || {};
   const esp = [];
-  features.forEach(ft => { if (ehFeatureConexao(ft)) { const op = setor_tipoOperavel(ft.properties); if (op === 'booster' || op === 'macro' || op === 'vrp') esp.push({ op, ll: [ft.geometry.coordinates[1], ft.geometry.coordinates[0]] }); } });
-  const ins = [];
+  features.forEach(ft => {
+    if (!ehFeatureConexao(ft)) return;
+    const op = setor_tipoOperavel(ft.properties);
+    if (op !== 'booster' && op !== 'macro' && op !== 'vrp') return;
+    const ll = [ft.geometry.coordinates[1], ft.geometry.coordinates[0]];
+    esp.push({ op, ll, key: setor_chaveLL(ll), props: ft.properties, textoCad: !!ft.properties._textoCad, dono: null,
+      nome: [ft.properties.tipo, ft.properties.codigo].filter(Boolean).join(' · ') });
+  });
+  const ins = []; ins.neutros = new Set();
+  const props = (e) => ({ _setorOp: e.tipo, tipo: e.nome, codigo: e.cod || '', DN: e.dn || '', _elemId: e.id });
+  const maisPerto = (ll, op, raio, filtro) => { let best = null; esp.forEach(p => { if (p.op !== op || p.dono || (filtro && !filtro(p))) return; const d = setor_distM(p.ll, ll); if (d <= raio && (!best || d < best.d)) best = { p, d }; }); return best; };
   elems.forEach(e => {
+    delete e.cad; delete e.sugCad;
     if (!SETOR_RAIO_INS[e.tipo]) return;
     if (e.cal.ignorar) { e.estado = 'ignorado'; return; }
-    let best = null;
-    esp.forEach(p => { if (p.op !== e.tipo || p.usado) return; const d = setor_distM(p.ll, [e.lat, e.lng]); if (d <= 30 && (!best || d < best.d)) best = { p, d }; });
-    if (best) { best.p.usado = true; e.vinculo = best.p.ll; e.estado = 'dxf'; e.dist = best.d; return; }
-    ins.push({ elem: e, operavel: e.tipo, lat: e.lat, lng: e.lng, raio: SETOR_RAIO_INS[e.tipo],
-      props: { _setorOp: e.tipo, tipo: e.nome, codigo: e.cod || '', DN: e.dn || '', _elemId: e.id } });
+    const dono = e.cal.vinc && e.cal.vinc.length === 2 ? maisPerto(e.cal.vinc, e.tipo, 3) : maisPerto([e.lat, e.lng], e.tipo, 30);
+    if (dono) { dono.p.dono = e; e.cad = { ll: dono.p.ll, d: setor_distM(dono.p.ll, [e.lat, e.lng]), textoCad: dono.p.textoCad, nome: dono.p.nome, manual: !!e.cal.vinc }; }
+    if (e.cal.pos && e.cal.pos.length === 2) { // movido à mão: corta exatamente ali
+      e.posManual = true;
+      if (dono && !dono.p.textoCad) ins.neutros.add(dono.p.key);
+      ins.push({ elem: e, operavel: e.tipo, lat: e.cal.pos[0], lng: e.cal.pos[1], raio: 8, props: props(e) });
+      return;
+    }
+    if (dono && !dono.p.textoCad) { e.vinculo = dono.p.ll; e.estado = 'dxf'; e.dist = dono.d; return; }
+    ins.push({ elem: e, operavel: e.tipo, lat: e.lat, lng: e.lng, raio: SETOR_RAIO_INS[e.tipo], props: props(e) });
   });
+  // Peças só do cadastro: movidas à mão
+  const regs = Object.entries(calib).filter(([k, r]) => k.startsWith('p_') && r.pos && r.ll);
+  esp.forEach(p => {
+    if (p.dono) return;
+    const r = regs.find(([k, r]) => (r.tipo === p.op) && setor_distM(r.ll, p.ll) <= 2);
+    if (!r) return;
+    p.movida = r[0];
+    if (!p.textoCad) ins.neutros.add(p.key);
+    ins.push({ elem: null, operavel: p.op, lat: r[1].pos[0], lng: r[1].pos[1], raio: 8, props: Object.assign({}, p.props, { _calibKey: r[0], _textoCad: false, _movidaDe: p.ll }) });
+  });
+  // Sugestões de vínculo (possível duplicado)
+  esp.forEach(p => {
+    if (p.dono) return;
+    let best = null;
+    elems.forEach(e => { if (e.tipo !== p.op || e.cad || e.cal.ignorar || !SETOR_RAIO_INS[e.tipo]) return; const d = setor_distM(p.ll, [e.lat, e.lng]); if (d <= 300 && (!best || d < best.d)) best = { e, d }; });
+    if (best) { p.sug = { id: best.e.id, d: best.d }; if (!best.e.sugCad || best.d < best.e.sugCad.d) best.e.sugCad = { ll: p.ll, d: best.d, nome: p.nome, textoCad: p.textoCad }; }
+  });
+  st.espCad = esp;
   return ins;
 }
 // Depois do grafo: liga cada elemento à sua peça / aos tubos e calcula os papéis dos lados
 function setor_prepararElems() {
   const st = setor_st(), G = st.G; if (!st.elems) st.elems = [];
-  (G.insercoes || []).forEach(i => { i.elem.dist = i.dist; if (!i.inserido) i.elem.estado = 'longe'; });
+  (G.insercoes || []).forEach(i => { if (!i.elem) return; i.elem.dist = i.dist; if (!i.inserido) i.elem.estado = 'longe'; });
   G.valvulas.forEach(v => { if (v.elem) { v.elem.valv = v.id; if (!v.elem.estado) { v.elem.estado = 'inserido'; } } });
   st.elems.forEach(e => {
     if (e.estado === 'dxf' && e.vinculo && e.valv == null) {
@@ -18510,7 +18578,7 @@ function setor_popupElem(eid) {
   else if (origem) {
     h += '<div style="margin-top:6px;font-size:12px"><b>Tubos ligados</b>' + (e.lados.length && e.lados[0].longe ? ' <small style="color:var(--amber)">(nenhuma ponta de tubo livre a menos de ' + SETOR_RAIO_LADO_RES + ' m; ligado à ponta mais perto)</small>' : '') + '</div>' + setor_htmlLados('e', eid) +
       '<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin-top:6px;cursor:pointer"><input type="checkbox"' + (e.cal.confirmado ? ' checked' : '') + ' onchange="setor_confirmarElem(\'' + eid + '\',this.checked)"> Sentido conferido (entrada/saída)</label>';
-  } else if (e.estado === 'longe') h += '<div style="color:var(--amber);margin-top:4px">Longe da rede (' + (e.dist != null ? Math.round(e.dist) + ' m' : '?') + ') — não entrou no cálculo.</div>';
+  } else if (e.estado === 'longe') h += '<div style="color:var(--amber);margin-top:4px">Longe da rede (' + (e.dist != null ? Math.round(e.dist) + ' m' : '?') + ') — não entrou no cálculo.</div>' + setor_htmlCompatElem(e);
   h += '<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin-top:4px;cursor:pointer"><input type="checkbox"' + (e.cal.ignorar ? ' checked' : '') + ' onchange="setor_ignorarElem(\'' + eid + '\',this.checked)"> Ignorar na rede</label></div>';
   L.popup({ offset: [0, -8], autoPan: true }).setLatLng([e.lat, e.lng]).setContent(h).openOn(mapSetor);
   setor_desenharLados();
@@ -18564,7 +18632,8 @@ function setor_situacaoElem(e) {
   }
   const v = e.valv != null ? st.G.pecas[e.valv] : null;
   if (!v) return { t: '—', c: 'var(--text3)' };
-  const onde = e.estado === 'dxf' ? 'peça do DXF' : 'inserido a ' + Math.round(e.dist || 0) + ' m do tubo';
+  const onde = e.estado === 'dxf' ? 'peça do cadastro (DXF)' + (e.cad && e.cad.manual ? ', vinculada à mão' : '') : e.posManual ? 'posição ajustada à mão' : 'inserido a ' + Math.round(e.dist || 0) + ' m do tubo' + (e.cad && e.cad.textoCad ? ' (cadastro só pelo texto)' : '');
+  if (!e.cad && e.sugCad && !e.posManual) return { t: '⚠ pode estar em dobro: há ' + setor_nomeTipoMin(e.tipo) + ' no cadastro a ' + Math.round(e.sugCad.d) + ' m', c: 'var(--amber)' };
   if (e.tipo !== 'booster') return { t: onde, c: 'var(--text2)' };
   const o = st.G.orient && st.G.orient.get(v.id);
   if (!o) return { t: onde, c: 'var(--text2)' };
@@ -18582,6 +18651,29 @@ function setor_focarElem(eid) {
   if (e.valv != null && (e.tipo === 'booster' || e.tipo === 'macro' || e.tipo === 'vrp')) setor_popupValv(st.G.pecas[e.valv]);
   else setor_popupElem(eid);
 }
+
+// Macro/VRP/booster que só existem no cadastro (DXF)
+function setor_soCadHTML() {
+  const st = setor_st(); const so = (st.espCad || []).filter(p => !p.dono);
+  if (!so.length) return '';
+  return '<details style="margin-top:6px"><summary style="font-size:11.5px;cursor:pointer">Só no cadastro (DXF), sem a planilha: ' + so.length + '</summary>' + so.map(p =>
+    '<div style="display:flex;gap:6px;align-items:center;border-top:1px solid var(--border);padding:4px 0;font-size:11px"><div style="flex:1;min-width:0">' + SETOR_ROTULO_OP[p.op] + ' · ' + escHtml(p.nome || '') +
+    '<div style="font-size:10.5px;color:' + (p.textoCad && !p.movida ? 'var(--amber)' : 'var(--text3)') + '">' + (p.movida ? 'movida à mão' : p.textoCad ? 'só pelo texto do CAD: fora do cálculo até mover para o tubo' : 'peça do desenho') +
+    (p.sug ? ' · pode ser "' + escHtml((st.elems.find(x => x.id === p.sug.id) || {}).nome || '') + '" (' + Math.round(p.sug.d) + ' m)' : '') + '</div></div>' +
+    '<button class="btn sm" title="Ver no mapa" onclick="setor_focarCad(' + p.ll[0] + ',' + p.ll[1] + ',\'' + p.op + '\')"><i class="ti ti-focus-2"></i></button></div>').join('') + '</details>';
+}
+function setor_focarCad(lat, lng, op) {
+  const st = setor_st(); const key = setor_chaveLL([lat, lng]);
+  const v = st.G.valvulas.find(x => setor_chaveLL(x.props._movidaDe || x.ll) === key);
+  mapSetor.setView(v ? v.ll : [lat, lng], 18);
+  if (v) { setor_popupValv(v); return; }
+  // peça só pelo texto do CAD (fora do grafo)
+  const p = (st.espCad || []).find(x => x.key === key); if (!p) return;
+  let h = '<div style="min-width:220px"><b>' + SETOR_ROTULO_OP[op] + '</b> <small>' + escHtml(p.nome || '') + '</small><br><small style="color:var(--amber)">Só pelo texto do CAD: posição aproximada, fora do cálculo.</small>';
+  if (p.sug) { const e = st.elems.find(x => x.id === p.sug.id); if (e) h += '<div style="margin-top:4px"><button class="btn sm" onclick="setor_vincularCad(\'' + e.id + '\',' + lat + ',' + lng + ')"><i class="ti ti-link"></i> É o "' + escHtml(e.nome) + '" da planilha</button></div>'; }
+  h += '<div style="margin-top:4px"><button class="btn sm" onclick="setor_moverCad(' + lat + ',' + lng + ',\'' + op + '\')"><i class="ti ti-arrows-move"></i> Colocar no tubo</button></div></div>';
+  L.popup({ offset: [0, -6] }).setLatLng([lat, lng]).setContent(h).openOn(mapSetor);
+}
 function setor_elemCardHTML() {
   const st = setor_st(); const els = st.elems || [];
   const arq = (st.elemDoc && st.elemDoc.arquivos) || {};
@@ -18593,7 +18685,7 @@ function setor_elemCardHTML() {
   const fontes = Object.entries(arq);
   if (fontes.length) h += '<details style="margin-top:4px"><summary style="font-size:11px;cursor:pointer;color:var(--text2)">Arquivos importados (' + fontes.length + ')</summary>' + fontes.map(([f, a]) =>
     '<div style="font-size:10.5px;color:var(--text2)">' + escHtml(SETOR_NOME_FONTE[f] || f) + ': ' + escHtml(a.nome) + ' · ' + a.n + ' · ' + new Date(a.em).toLocaleDateString('pt-BR') + '</div>').join('') + '</details>';
-  if (!els.length) return h + '<div style="font-size:11.5px;color:var(--text3);margin-top:6px">Nenhum elemento importado perto desta rede.</div></div>';
+  if (!els.length) return h + '<div style="font-size:11.5px;color:var(--text3);margin-top:6px">Nenhum elemento importado perto desta rede.</div>' + setor_soCadHTML() + '</div>';
   h += '<div style="font-size:11.5px;margin-top:6px">' + Object.entries(cont).map(([t, n]) => n + ' ' + SETOR_ROTULO_ELEM[t].toLowerCase() + (n > 1 ? (t === 'vrp' ? 's' : t === 'macro' ? 'es' : 's') : '')).join(' · ') + '</div>';
   const ordem = { reservatorio: 0, eta: 1, booster: 2, vrp: 3, macro: 4 };
   const linhas = els.map(e => ({ e, s: setor_situacaoElem(e) }));
@@ -18603,7 +18695,7 @@ function setor_elemCardHTML() {
     '<div style="display:flex;gap:6px;align-items:center;border-top:1px solid var(--border);padding:4px 0;font-size:11.5px">' +
     '<i class="ti ti-' + (e.tipo === 'reservatorio' ? 'droplet-filled' : e.tipo === 'eta' ? 'building-factory-2' : e.tipo === 'booster' ? 'engine' : e.tipo === 'vrp' ? 'gauge' : 'chart-line') + '" style="color:var(--text2)"></i>' +
     '<div style="flex:1;min-width:0"><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + escHtml(e.nome) + (e.sub ? ' <small style="color:var(--text3)">' + escHtml(e.sub) + '</small>' : '') + '</div><div style="font-size:10.5px;color:' + s.c + '">' + escHtml(s.t) + '</div></div>' +
-    '<button class="btn sm" title="Ver no mapa" onclick="setor_focarElem(\'' + e.id + '\')"><i class="ti ti-focus-2"></i></button></div>').join('') + '</div></div>';
+    '<button class="btn sm" title="Ver no mapa" onclick="setor_focarElem(\'' + e.id + '\')"><i class="ti ti-focus-2"></i></button></div>').join('') + '</div>' + setor_soCadHTML() + '</div>';
   return h;
 }
 function setor_calibCardHTML() {
@@ -18760,6 +18852,119 @@ function setor_desligarLado(kind, id, i) {
   lados.forEach((l, j) => { if (j === i && l.extra) return; const e = setor_entLado(l, auto ? null : papeis[j]); if (j === i) delete e.lig; sent.push(e); });
   setor_gravarSentido(kind, id, sent);
 }
+
+// ---- Mover booster/macro/VRP para outro tubo ----
+// O ponto da planilha às vezes cai no tubo errado (ex.: Booster Loteamento Camilo em cima da
+// adutora DN 150; o certo é no DN 50 logo depois do tê). "Mover" grava a posição escolhida
+// (calib e_<id>.pos) e o app corta o tubo exatamente ali. Os lados/sentido antigos são
+// descartados, porque mudam de lugar.
+
+// ---- Compatibilização planilha x cadastro (DXF) no popup ----
+function setor_nomeTipoMin(t) { return t === 'vrp' ? 'VRP' : (SETOR_ROTULO_ELEM[t] || SETOR_ROTULO_OP[t] || t).toLowerCase(); }
+function setor_htmlCompat(v) {
+  if (v.elem) return setor_htmlCompatElem(v.elem);
+  if (!SETOR_RAIO_INS[v.operavel]) return '';
+  const st = setor_st();
+  // peça só do cadastro (DXF)
+  const p = (st.espCad || []).find(x => x.key === setor_chaveLL(v.props._movidaDe || v.ll));
+  let h = '<div style="margin-top:6px;border-top:1px solid var(--border);padding-top:5px;font-size:11.5px"><b>Planilha × cadastro</b><br>' +
+    '<span style="color:var(--text2)">Só no cadastro (DXF): não achei este ' + setor_nomeTipoMin(v.operavel) + ' na planilha a até 30 m.</span>';
+  if (p && p.sug) { const e = st.elems.find(x => x.id === p.sug.id); if (e) h += '<div style="margin-top:3px"><button class="btn sm" onclick="setor_vincularCad(\'' + e.id + '\',' + p.ll[0] + ',' + p.ll[1] + ')"><i class="ti ti-link"></i> É o "' + escHtml(e.nome) + '" da planilha (a ' + Math.round(p.sug.d) + ' m)</button></div>'; }
+  h += '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px"><button class="btn sm" onclick="setor_moverCad(' + (v.props._movidaDe || v.ll)[0] + ',' + (v.props._movidaDe || v.ll)[1] + ',\'' + v.operavel + '\')"><i class="ti ti-arrows-move"></i> Mover para outro tubo</button>' +
+    (v.props._calibKey ? '<button class="btn sm" onclick="setor_voltarPosCad(\'' + v.props._calibKey + '\')"><i class="ti ti-arrow-back-up"></i> Posição do cadastro</button>' : '') + '</div></div>';
+  return h;
+}
+function setor_htmlCompatElem(e) {
+  if (!e || !SETOR_RAIO_INS[e.tipo] || e.estado === 'ignorado') return '';
+  let h = '<div style="margin-top:6px;border-top:1px solid var(--border);padding-top:5px;font-size:11.5px"><b>Planilha × cadastro</b><br>';
+  if (e.cad) h += '<span style="color:var(--text2)">Cadastro (DXF): ' + escHtml(e.cad.nome || SETOR_ROTULO_ELEM[e.tipo]) + ' a ' + Math.round(e.cad.d) + ' m da planilha' +
+      (e.cad.textoCad ? ' (só pelo texto do CAD, posição aproximada)' : '') + (e.cad.manual ? ' — vinculada à mão' : '') + '.</span>' +
+      (e.posManual ? '<br><span style="color:var(--blue)">Usando a posição ajustada à mão (a peça do cadastro fica só como passagem).</span>' : e.estado === 'dxf' ? '<br><span style="color:var(--green)">Usando a peça do cadastro.</span>' : '');
+  else h += '<span style="color:var(--text2)">Sem peça igual no cadastro a até 30 m' + (e.posManual ? '; usando a posição ajustada à mão' : '; inserido pela coordenada da planilha') + '.</span>';
+  if (!e.cad && e.sugCad) h += '<div style="margin-top:3px;color:var(--amber)">⚠ Há ' + setor_nomeTipoMin(e.tipo) + ' no cadastro a ' + Math.round(e.sugCad.d) + ' m' + (e.sugCad.textoCad ? ' (pelo texto do CAD)' : '') + ': pode ser o mesmo.</div>' +
+    '<div style="margin-top:3px"><button class="btn sm" onclick="setor_vincularCad(\'' + e.id + '\',' + e.sugCad.ll[0] + ',' + e.sugCad.ll[1] + ')"><i class="ti ti-link"></i> É a mesma peça: usar a do cadastro</button></div>';
+  h += '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px"><button class="btn sm" onclick="setor_moverElem(\'' + e.id + '\')"><i class="ti ti-arrows-move"></i> Mover para outro tubo</button>' +
+    (e.cal && e.cal.pos ? '<button class="btn sm" onclick="setor_voltarPosElem(\'' + e.id + '\')" title="Voltar à coordenada da planilha / peça do cadastro"><i class="ti ti-arrow-back-up"></i> Tirar o ajuste manual</button>' : '') +
+    (e.cal && e.cal.vinc ? '<button class="btn sm" onclick="setor_desvincularCad(\'' + e.id + '\')"><i class="ti ti-unlink"></i> Desfazer vínculo</button>' : '') + '</div></div>';
+  return h;
+}
+async function setor_vincularCad(eid, lat, lng) {
+  const st = setor_st(); const e = st.elems.find(x => x.id === eid); if (!e) return;
+  setor_calibGravar('e_' + eid, { vinc: [+(+lat).toFixed(7), +(+lng).toFixed(7)], pos: null, sentido: null }, { tipo: e.tipo, nome: e.nome });
+  mapSetor.closePopup(); await setor_montar();
+  const e2 = setor_st().elems.find(x => x.id === eid);
+  if (e2 && e2.valv != null) setor_popupValv(setor_st().G.pecas[e2.valv]);
+  toast('Vinculado à peça do cadastro');
+}
+async function setor_desvincularCad(eid) {
+  const st = setor_st(); const e = st.elems.find(x => x.id === eid); if (!e) return;
+  setor_calibGravar('e_' + eid, { vinc: null, sentido: null }, { tipo: e.tipo, nome: e.nome });
+  mapSetor.closePopup(); await setor_montar();
+}
+// Peça só do cadastro: mover / voltar
+function setor_moverCad(lat, lng, op) {
+  const st = setor_st();
+  st.modo = 'moverElem'; st.mover = { cad: [lat, lng], op };
+  mapSetor.closePopup();
+  document.getElementById('setor-map').style.cursor = 'crosshair';
+  setor_render();
+  toast('Clique no tubo, no ponto onde a peça fica de verdade');
+}
+async function setor_voltarPosCad(k) {
+  if (!confirm('Voltar para a posição do cadastro (DXF)? O sentido ajustado também será descartado.')) return;
+  setor_calibGravar(k, { pos: null, sentido: null });
+  mapSetor.closePopup(); await setor_montar();
+}
+function setor_moverElem(eid) {
+  const st = setor_st();
+  st.modo = 'moverElem'; st.mover = { id: eid };
+  mapSetor.closePopup();
+  document.getElementById('setor-map').style.cursor = 'crosshair';
+  setor_render();
+  toast('Clique no tubo, no ponto onde a peça fica de verdade');
+}
+function setor_cancelarMover() {
+  const st = setor_st(); st.modo = ''; st.mover = null;
+  document.getElementById('setor-map').style.cursor = ''; setor_render();
+}
+async function setor_concluirMover(t, latlng) {
+  const st = setor_st(), M = st.mover;
+  setor_cancelarMover(); if (!M || !latlng) return;
+  const pos = [+latlng.lat.toFixed(7), +latlng.lng.toFixed(7)];
+  if (M.cad) { // peça só do cadastro: ajuste "p_" pela posição original
+    const ll = [+(+M.cad[0]).toFixed(7), +(+M.cad[1]).toFixed(7)];
+    let k = Object.keys(st.doc.calib).find(k => k.startsWith('p_') && st.doc.calib[k].ll && st.doc.calib[k].tipo === M.op && setor_distM(st.doc.calib[k].ll, ll) <= 2);
+    if (!k) k = 'p_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    setor_calibGravar(k, { pos, sentido: null }, { tipo: M.op, ll });
+    await setor_montar();
+    const v = setor_st().G.valvulas.find(x => x.props && x.props._calibKey === k);
+    if (v) { mapSetor.setView(v.ll, Math.max(mapSetor.getZoom(), 18)); setor_popupValv(v); toast('Peça movida para o tubo' + (t.dn ? ' DN ' + t.dn : '')); }
+    else toast('Não achei tubo nesse ponto — tente clicar em cima do tubo');
+    return;
+  }
+  const e = st.elems.find(x => x.id === M.id); if (!e) return;
+  e.cal = Object.assign({}, e.cal, { pos, sentido: undefined });
+  setor_calibGravar('e_' + e.id, { pos, sentido: null }, { tipo: e.tipo, nome: e.nome });
+  await setor_montar();
+  const e2 = setor_st().elems.find(x => x.id === M.id);
+  if (e2 && e2.valv != null) { mapSetor.setView(setor_st().G.pecas[e2.valv].ll, Math.max(mapSetor.getZoom(), 18)); setor_popupValv(setor_st().G.pecas[e2.valv]); }
+  toast(e2 && e2.estado === 'longe' ? 'Não achei tubo nesse ponto — tente clicar em cima do tubo' : 'Peça movida para o tubo' + (t.dn ? ' DN ' + t.dn : ''));
+}
+async function setor_voltarPosElem(eid) {
+  const st = setor_st(); const e = st.elems.find(x => x.id === eid); if (!e) return;
+  if (!confirm('Tirar a posição ajustada à mão? Volta para a peça do cadastro ou para a coordenada da planilha. O sentido ajustado também será descartado.')) return;
+  setor_calibGravar('e_' + eid, { pos: null, sentido: null }, { tipo: e.tipo, nome: e.nome });
+  mapSetor.closePopup();
+  await setor_montar();
+}
+function setor_moverCardHTML() {
+  const st = setor_st(); if (st.modo !== 'moverElem' || !st.mover) return '';
+  const e = (st.elems || []).find(x => x.id === st.mover.id);
+  return '<div class="card" style="padding:10px 12px;margin-bottom:10px;border-left:4px solid #1c7ed6;background:#e7f1fb">' +
+    '<b style="font-size:12.5px"><i class="ti ti-arrows-move"></i> Mover</b> — ' + escHtml(e ? e.nome : st.mover.cad ? SETOR_ROTULO_OP[st.mover.op] + ' do cadastro' : '') +
+    '<div style="font-size:11.5px;margin-top:3px">Clique em cima do tubo, no ponto onde a peça fica de verdade (ex.: no ramal logo depois do tê). O tubo é cortado ali.</div>' +
+    '<button class="btn sm" style="margin-top:6px" onclick="setor_cancelarMover()">Cancelar</button></div>';
+}
 function setor_ligarCardHTML() {
   const st = setor_st(); if (st.modo !== 'ligarLado' || !st.ligar) return '';
   const L0 = st.ligar;
@@ -18853,7 +19058,7 @@ function setor_render() {
     (!st.temConexoes ? '<div style="color:var(--red);margin-top:4px">Esta rede não tem peças (registros, tês...). Suba a rede pelo DXF para usar a setorização.</div>' : '') + '</div>';
 
   // Isolar trecho (Fase 2)
-  let h = setor_ligarCardHTML() + setor_isoCardHTML();
+  let h = setor_moverCardHTML() + setor_ligarCardHTML() + setor_isoCardHTML();
   // Áreas sem água pelos fechamentos
   const areas = st.areasSemAgua || [];
   if (areas.length) {

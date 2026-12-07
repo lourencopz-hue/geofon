@@ -93,6 +93,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg2)}
    coluna, sem precisar de media query. */
 .dmcs-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:8px;align-items:start}
 .config-section-panel{max-width:640px}
+#cfgsec-cidades.config-section-panel{max-width:none} /* tabela de cidades usa a largura toda (2026-12-07) */
 
 /* BUTTONS */
 .btn{padding:7px 13px;font-size:12px;font-weight:500;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text);cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;transition:background .12s;line-height:1}

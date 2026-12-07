@@ -1207,13 +1207,30 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
       <div class="config-content">
         <div id="cfgsec-cidades" class="config-section-panel">
           <div class="section-title" style="margin-bottom:10px">Cidades e prefixos</div>
-          <div class="field" style="margin-bottom:10px">
-            <div style="position:relative">
-              <i class="ti ti-search" style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--text3);font-size:14px"></i>
-              <input type="text" id="busca-cidades" placeholder="Buscar por nome, prefixo ou regional..." oninput="S._buscaCidades=this.value;renderConfigCidades()"
-                style="width:100%;padding:8px 10px 8px 32px;font-size:13px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+            <div style="position:relative;flex:1;min-width:200px;max-width:300px">
+              <i class="ti ti-search" style="position:absolute;left:9px;top:50%;transform:translateY(-50%);color:var(--text3);font-size:14px"></i>
+              <input type="search" id="busca-cidades" placeholder="Buscar município, prefixo, regional ou cód. AS..." autocomplete="off"
+                oninput="S._buscaCidades=this.value;renderConfigCidades()"
+                style="width:100%;box-sizing:border-box;padding:8px 10px 8px 30px;font-size:13px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)">
             </div>
+            <select id="cid-tab-regional" onchange="S._cidTabRegional=this.value;renderConfigCidades()" title="Filtrar por regional"
+              style="padding:8px 10px;font-size:13px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)">
+              <option value="">Todas as regionais</option>
+            </select>
+            <select id="cid-tab-filtro" onchange="S._cidTabFiltro=this.value;renderConfigCidades()" title="Filtros rápidos"
+              style="padding:8px 10px;font-size:13px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)">
+              <option value="">Todos os municípios</option>
+              <option value="semas">Sem código AS (SCI)</option>
+              <option value="coord">Coordenada a conferir</option>
+              <option value="semreg">Sem regional</option>
+              <option value="semdmc">Sem DMC cadastrado</option>
+            </select>
+            <button class="btn sm" onclick="exportarCidadesXLSX()" title="Baixa a tabela (com os filtros aplicados) em Excel">
+              <i class="ti ti-file-spreadsheet"></i> Baixar planilha
+            </button>
           </div>
+          <div id="cid-tab-resumo" style="font-size:12px;color:var(--text2);margin-bottom:8px"></div>
           <div id="config-cidades"></div>
           <button class="btn primary" style="margin-top:8px" onclick="openModalCidade()">
             <i class="ti ti-plus"></i> Adicionar cidade
@@ -1399,22 +1416,29 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
 <div class="modal-overlay" id="modal-cidade">
   <div class="modal">
     <div class="modal-header">
-      <h3><i class="ti ti-building-community" style="color:var(--blue)"></i> Cadastrar cidade</h3>
+      <h3><i class="ti ti-building-community" style="color:var(--blue)"></i> <span id="nc-titulo">Cadastrar cidade</span></h3>
       <button class="modal-close" onclick="closeModal('modal-cidade')"><i class="ti ti-x"></i></button>
     </div>
     <div class="field">
       <label>Nome da cidade</label>
       <input type="text" id="nc-nome" placeholder="Ex: Criciúma">
     </div>
-    <div class="field">
-      <label>Prefixo da cidade (3 letras)</label>
-      <input type="text" id="nc-prefixo" placeholder="Ex: CIA" maxlength="5" style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <div class="field" style="flex:1;min-width:120px">
+        <label>Prefixo (3 letras)</label>
+        <input type="text" id="nc-prefixo" placeholder="Ex: CIA" maxlength="5" style="text-transform:uppercase;font-family:monospace" oninput="this.value=this.value.toUpperCase()">
+      </div>
+      <div class="field" style="width:110px">
+        <label>Regional</label>
+        <input type="text" id="nc-regional" placeholder="Ex: AGSU" maxlength="6" style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
+      </div>
+      <div class="field" style="width:130px">
+        <label>Código AS (SCI)</label>
+        <input type="text" id="nc-codigoas" placeholder="Ex: 012" maxlength="3" inputmode="numeric" style="font-family:monospace" oninput="this.value=this.value.replace(/\D/g,'')">
+      </div>
     </div>
-    <div class="field">
-      <label>Regional <span style="color:var(--text3);font-weight:400">(ex: AGSU, AMSE — só para filtro, não aparece nos IDs)</span></label>
-      <input type="text" id="nc-regional" placeholder="Ex: AGSU" maxlength="6" style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-    </div>
-    <div class="field">
+    <p id="nc-aviso-prefixo" class="hidden" style="font-size:10.5px;color:var(--text3);margin:-4px 0 10px">Se mudar o prefixo, ao salvar o app migra vazamentos, camadas e usuários para o novo (os IDs já registrados mantêm a sigla antiga). </p>
+    <div class="field" id="nc-dmcs-wrap">
       <label>DMCs desta cidade (um por linha)</label>
       <textarea id="nc-dmcs" placeholder="DMC-01 Centro&#10;DMC-02 Leste&#10;DMC-03 Norte"></textarea>
     </div>
@@ -1432,8 +1456,11 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
         <button class="btn sm" type="button" onclick="abrirEscolherCoordenada('nc-coords')"><i class="ti ti-map-pin"></i> Mapa</button>
       </div>
     </div>
-    <button class="btn primary btn-block" onclick="salvarCidade()">
+    <button class="btn primary btn-block" id="nc-btn-salvar" onclick="salvarCidade()">
       <i class="ti ti-check"></i> Salvar cidade
+    </button>
+    <button class="btn danger sm hidden" id="nc-btn-remover" style="margin-top:8px;width:100%;justify-content:center" onclick="removerCidadeDoModal()">
+      <i class="ti ti-trash"></i> Remover cidade
     </button>
   </div>
 </div>
@@ -13189,106 +13216,141 @@ async function processarPlanilhaDMCs(wb) {
 // ================================================================
 // CONFIG
 // ================================================================
+// Cidades e prefixos em forma de planilha (2026-12-07) — mesmo padrão da tabela da
+// Gestão de DMCs: busca + filtros, colunas ordenáveis, "Editar" abre o mesmo modal do
+// cadastro (agora com o Código AS já no cadastro) e "Baixar planilha".
+S._cidTabOrdem = { col: 'regional', dir: 1 };
+S._cidTabRegional = ''; S._cidTabFiltro = '';
+
+function coordsCidadeAConferir(c) {
+  const suspeita = c.coords && c.coords[0]===-28.6775 && c.coords[1]===-49.3680 && c.prefixo !== 'CIA';
+  return { suspeita: !!suspeita, automatica: !!c.coordsAutomaticas, semCoords: !(c.coords && c.coords.length === 2) };
+}
+function contagemDMCsCidade(c) {
+  const lista = (c.dmcs || []).filter(d => d && d.nome !== DMC_SEM_DMC);
+  const areas = lista.filter(d => ehAreaGeofonamento(d)).length;
+  return { dmcs: lista.length - areas, areas };
+}
+function linhasCidadesTabela() {
+  return S.cidades.map((c, i) => {
+    const k = coordsCidadeAConferir(c);
+    return { c, i, k, n: contagemDMCsCidade(c), aConferir: k.suspeita || k.automatica || k.semCoords };
+  });
+}
+function filtrarLinhasCidades(todas) {
+  const termo = textoBusca(S._buscaCidades || '');
+  return todas.filter(l => {
+    const c = l.c;
+    if (termo && !textoBusca(c.nome + ' ' + c.prefixo + ' ' + (c.regional || '') + ' ' + (c.codigoAS || '')).includes(termo)) return false;
+    if (S._cidTabRegional === '__sem' && c.regional) return false;
+    if (S._cidTabRegional && S._cidTabRegional !== '__sem' && (c.regional || '') !== S._cidTabRegional) return false;
+    if (S._cidTabFiltro === 'semas' && c.codigoAS) return false;
+    if (S._cidTabFiltro === 'coord' && !l.aConferir) return false;
+    if (S._cidTabFiltro === 'semreg' && c.regional) return false;
+    if (S._cidTabFiltro === 'semdmc' && (l.n.dmcs + l.n.areas) > 0) return false;
+    return true;
+  });
+}
+function ordenarCidadesTabela(col) {
+  if (S._cidTabOrdem.col === col) S._cidTabOrdem.dir *= -1;
+  else S._cidTabOrdem = { col, dir: 1 };
+  renderConfigCidades();
+}
 function renderConfigCidades() {
   const el=document.getElementById('config-cidades');
   if(!el) return;
   atualizarBadgesConfigSidebar();
-  // Ordena por Regional (sem regional fica no fim) e depois por nome — mas os botões
-  // de editar/remover usam o ÍNDICE ORIGINAL no array S.cidades, então criamos os pares
-  // [cidade, índiceOriginal] antes de ordenar, em vez de reordenar o array em si.
-  let comIndice = S.cidades.map((c,i) => [c,i]);
-  // Busca rápida por nome, prefixo ou regional — evita ter que rolar a lista toda
-  // quando o número de cidades cresce.
-  const termo = normTxt(S._buscaCidades || '');
-  if (termo) {
-    comIndice = comIndice.filter(([c]) =>
-      normTxt(c.nome).includes(termo) || normTxt(c.prefixo).includes(termo) || normTxt(c.regional||'').includes(termo)
-    );
+  const todas = linhasCidadesTabela();
+
+  // Regionais existentes no filtro (recria só quando a lista muda)
+  const selReg = document.getElementById('cid-tab-regional');
+  if (selReg) {
+    const regs = [...new Set(S.cidades.map(c => c.regional).filter(Boolean))].sort();
+    const desejado = '<option value="">Todas as regionais</option>' + regs.map(r => '<option value="' + escHtml(r) + '">' + escHtml(r) + '</option>').join('') + '<option value="__sem">Sem regional</option>';
+    if (selReg.dataset.html !== desejado) { selReg.innerHTML = desejado; selReg.dataset.html = desejado; }
+    selReg.value = S._cidTabRegional || '';
   }
-  comIndice.sort((a,b) => {
-    const regA = a[0].regional || 'ZZZ_sem_regional';
-    const regB = b[0].regional || 'ZZZ_sem_regional';
-    if (regA !== regB) return regA.localeCompare(regB);
-    return a[0].nome.localeCompare(b[0].nome);
+  const resumoEl = document.getElementById('cid-tab-resumo');
+  if (resumoEl) {
+    const nSemAS = todas.filter(l => !l.c.codigoAS).length;
+    const nCoord = todas.filter(l => l.aConferir).length;
+    const nSemDMC = todas.filter(l => !(l.n.dmcs + l.n.areas)).length;
+    resumoEl.innerHTML = '<b>' + todas.length + '</b> municípios' +
+      ' · <b style="color:' + (nSemAS ? 'var(--amber)' : 'inherit') + '">' + nSemAS + '</b> sem código AS' +
+      ' · <b style="color:' + (nCoord ? 'var(--amber)' : 'inherit') + '">' + nCoord + '</b> com coordenada a conferir' +
+      ' · ' + nSemDMC + ' sem DMC cadastrado.';
+  }
+
+  const filtradas = filtrarLinhasCidades(todas);
+  const { col, dir } = S._cidTabOrdem;
+  const chave = {
+    prefixo: l => textoBusca(l.c.prefixo), municipio: l => textoBusca(l.c.nome),
+    regional: l => l.c.regional ? textoBusca(l.c.regional) : null,
+    codigoAS: l => l.c.codigoAS ? Number(l.c.codigoAS) : null,
+    coords: l => l.aConferir ? 0 : 1,
+    wa: l => (l.c.wa || []).filter(Boolean).length,
+    dmcs: l => l.n.dmcs, areas: l => l.n.areas
+  }[col] || (l => textoBusca(l.c.nome));
+  const desempate = (a, b) => textoBusca(a.c.nome).localeCompare(textoBusca(b.c.nome));
+  filtradas.sort((a, b) => {
+    const va = chave(a), vb = chave(b);
+    const vaz = va == null || va === '', vbz = vb == null || vb === '';
+    if (vaz && vbz) return desempate(a, b);
+    if (vaz) return 1; if (vbz) return -1;
+    const r = typeof va === 'number' ? va - vb : String(va).localeCompare(String(vb), 'pt-BR');
+    return r * dir || desempate(a, b);
   });
-  if (!comIndice.length) {
-    el.innerHTML = '<p style="font-size:12px;color:var(--text2);text-align:center;padding:20px">Nenhuma cidade encontrada' + (termo ? ' para "' + S._buscaCidades + '"' : '') + '.</p>';
+  if (!filtradas.length) {
+    el.innerHTML = '<p style="font-size:12px;color:var(--text2);text-align:center;padding:20px">Nenhum município encontrado com esses filtros.</p>';
     return;
   }
-  el.innerHTML=comIndice.map(([c,i])=>{
-    // Alerta visual se a cidade está usando a coordenada "fantasma" padrão antiga
-    // (centro de Criciúma) sem ser a própria Criciúma — sinal de que nunca foi ajustada.
-    const coordsSuspeitas = c.coords && c.coords[0]===-28.6775 && c.coords[1]===-49.3680 && c.prefixo !== 'CIA';
-    const expandido = estaPainelExpandido('cidade:' + c.id);
-    return `
-    <div class="card" style="margin-bottom:6px;padding:10px">
-      <div style="display:flex;align-items:center;gap:8px;cursor:pointer" onclick="toggleExpandirCidade('${c.id}')">
-        <span class="badge purple">${c.prefixo}</span>
-        ${c.regional?`<span class="badge gray">${c.regional}</span>`:''}
-        <span style="font-size:13px;font-weight:600;flex:1">${c.nome}</span>
-        ${coordsSuspeitas?'<i class="ti ti-alert-triangle" style="color:var(--amber);font-size:14px" title="Coordenada pode estar incorreta — confira"></i>':''}
-        ${c.coordsAutomaticas?'<i class="ti ti-map-pin-question" style="color:var(--blue);font-size:14px" title="Coordenada obtida automaticamente (busca por nome) — ainda não validada manualmente. Some sozinho quando alguém ajustar/confirmar a coordenada."></i>':''}
-        <span style="font-size:10.5px;color:var(--text2)">${c.wa.length} contato(s)</span>
-        <i class="ti ti-chevron-down" id="chev-cidade-${i}" style="font-size:14px;color:var(--text2);transition:transform .15s;transform:${expandido?'rotate(180deg)':'rotate(0deg)'}"></i>
-      </div>
-      <div id="cidade-expand-${i}" class="${expandido?'':'hidden'}" style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px">
-        <div style="display:flex;gap:8px;margin-bottom:8px">
-          <div class="field" style="margin-bottom:0;flex:1">
-            <label style="font-size:10.5px">Nome</label>
-            <input type="text" value="${c.nome}" onchange="editarCidadeCampo(${i},'nome',this.value)"
-              style="width:100%;padding:6px 9px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)">
-          </div>
-          <div class="field" style="margin-bottom:0;width:90px">
-            <label style="font-size:10.5px">Regional</label>
-            <input type="text" value="${c.regional||''}" onchange="editarCidadeCampo(${i},'regional',this.value.toUpperCase())"
-              placeholder="—" style="width:100%;padding:6px 9px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text);text-transform:uppercase">
-          </div>
-        </div>
-        <div class="field" style="margin-bottom:8px">
-          <label style="font-size:10.5px">Prefixo / código <span style="color:var(--text3);font-weight:400">(usado no ID dos vazamentos)</span></label>
-          <div style="display:flex;gap:6px">
-            <input type="text" id="prefixo-edit-${i}" value="${c.prefixo}" maxlength="5"
-              style="flex:1;padding:6px 9px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text);text-transform:uppercase;font-family:monospace"
-              oninput="this.value=this.value.toUpperCase()">
-            <button class="btn sm" onclick="confirmarMigrarPrefixo(${i})"><i class="ti ti-replace"></i> Migrar</button>
-          </div>
-          <p style="font-size:10px;color:var(--text3);margin-top:4px">Vazamentos já registrados mantêm o ID antigo; só os novos usarão o prefixo atualizado.</p>
-        </div>
-        <div style="display:flex;gap:8px;margin-bottom:8px">
-          <div class="field" style="margin-bottom:0;flex:1">
-            <label style="font-size:10.5px">Centro do mapa (latitude, longitude)</label>
-            <div style="display:flex;gap:6px">
-              <input type="text" id="coords-edit-${i}" value="${(c.coords||[]).join(', ')}" onchange="editarCoordsCidade(${i},this.value)"
-                placeholder="-28.6775, -49.3680" style="flex:1;padding:6px 9px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text);font-family:monospace">
-              <button class="btn sm" type="button" onclick="abrirEscolherCoordenada('coords-edit-${i}')" title="Escolher no mapa"><i class="ti ti-map-pin"></i></button>
-            </div>
-          </div>
-          <div class="field" style="margin-bottom:0;width:80px">
-            <label style="font-size:10.5px">Código AS</label>
-            <input type="text" value="${c.codigoAS||''}" maxlength="3" inputmode="numeric" placeholder="—"
-              onchange="editarCidadeCampo(${i},'codigoAS',this.value.replace(/\\D/g,''))"
-              style="width:100%;padding:6px 9px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text);font-family:monospace">
-          </div>
-        </div>
-        <div style="font-size:10.5px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px">WhatsApp</div>
-        <div style="display:flex;flex-direction:column;gap:4px">
-          ${c.wa.map((w,wi)=>`
-            <div style="display:flex;align-items:center;gap:6px">
-              <i class="ti ${ehGrupoWhatsApp(w)?'ti-users':'ti-brand-whatsapp'}" style="color:#25D366;font-size:14px" title="${ehGrupoWhatsApp(w)?'Link de grupo':'Número individual'}"></i>
-              <input type="text" value="${w}" onchange="editarWACidade(${i},${wi},this.value)"
-                style="flex:1;padding:5px 8px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text);font-family:monospace">
-              <button onclick="removerWACidade(${i},${wi})" style="background:none;border:1px solid var(--border);border-radius:var(--radius);padding:4px 7px;cursor:pointer;color:var(--red)"><i class="ti ti-x" style="font-size:11px"></i></button>
-            </div>`).join('')}
-        </div>
-        <button class="btn sm" style="margin-top:6px;width:100%;justify-content:center" onclick="adicionarWACidade(${i})">
-          <i class="ti ti-plus"></i> Adicionar contato
-        </button>
-        <button class="btn danger sm" style="margin-top:8px;width:100%;justify-content:center" onclick="removerCidade(${i})">
-          <i class="ti ti-trash"></i> Remover cidade
-        </button>
-      </div>
-    </div>`;
-  }).join('');
+  const th = (id, rotulo, direita, dica) => {
+    const ativo = col === id, seta = ativo ? (dir === 1 ? ' ▲' : ' ▼') : '';
+    return '<th onclick="ordenarCidadesTabela(\'' + id + '\')" title="' + (dica || ('Ordenar por ' + rotulo.toLowerCase())) + '" style="cursor:pointer;user-select:none;white-space:nowrap' + (direita ? ';text-align:right' : '') + (ativo ? ';color:var(--blue)' : '') + '">' + rotulo + seta + '</th>';
+  };
+  const traco = '<span style="color:var(--text3)">—</span>';
+  el.innerHTML = '<div style="overflow-x:auto"><table class="data-table"><thead><tr>' +
+    th('prefixo', 'Prefixo') + th('municipio', 'Município') + th('regional', 'Regional') + th('codigoAS', 'Cód. AS (SCI)') +
+    th('coords', 'Centro do mapa') + th('wa', 'WhatsApp', true) + th('dmcs', 'DMCs', true) + th('areas', 'Áreas geofon.', true, 'Ordenar por áreas de geofonamento') + '<th></th>' +
+    '</tr></thead><tbody>' + filtradas.map(l => {
+      const c = l.c, k = l.k;
+      const nWa = (c.wa || []).filter(Boolean).length;
+      const grupos = (c.wa || []).filter(w => w && ehGrupoWhatsApp(w)).length;
+      let coordTxt = k.semCoords ? '<span style="color:var(--red)">sem coordenada</span>'
+        : '<span style="font-family:monospace;font-size:11px">' + Number(c.coords[0]).toFixed(4) + ', ' + Number(c.coords[1]).toFixed(4) + '</span>';
+      if (k.suspeita) coordTxt += ' <i class="ti ti-alert-triangle" style="color:var(--amber)" title="Usando o centro de Criciúma (valor padrão antigo) — confira"></i>';
+      if (k.automatica) coordTxt += ' <i class="ti ti-map-pin-question" style="color:var(--blue)" title="Obtida automaticamente pela busca por nome — ainda não validada. Some quando alguém ajustar/confirmar no Editar."></i>';
+      return '<tr style="cursor:pointer" ondblclick="abrirEditarCidade(\'' + c.id + '\')">' +
+        '<td><span class="badge purple">' + escHtml(c.prefixo) + '</span></td>' +
+        '<td style="font-weight:600;white-space:nowrap">' + escHtml(c.nome) + '</td>' +
+        '<td>' + (c.regional ? escHtml(c.regional) : traco) + '</td>' +
+        '<td style="font-family:monospace;font-size:11px">' + (c.codigoAS ? escHtml(c.codigoAS) : '<span style="color:var(--amber);font-family:inherit">sem código</span>') + '</td>' +
+        '<td style="white-space:nowrap">' + coordTxt + '</td>' +
+        '<td style="text-align:right;white-space:nowrap" title="' + escHtml((c.wa || []).filter(Boolean).join('\n')) + '">' + (nWa ? nWa + (grupos ? ' <i class="ti ti-users" style="color:#25D366" title="Inclui link de grupo"></i>' : '') : '<span style="color:var(--red)">0</span>') + '</td>' +
+        '<td style="text-align:right">' + (l.n.dmcs || traco) + '</td>' +
+        '<td style="text-align:right">' + (l.n.areas || traco) + '</td>' +
+        '<td><div style="display:flex;justify-content:flex-end"><button class="btn sm" onclick="abrirEditarCidade(\'' + c.id + '\')" title="Editar nome, prefixo, regional, código AS, centro do mapa e contatos"><i class="ti ti-pencil"></i>Editar</button></div></td>' +
+      '</tr>';
+    }).join('') + '</tbody></table></div>';
+}
+
+function exportarCidadesXLSX() {
+  if (typeof XLSX === 'undefined') { toast('Biblioteca de planilha não carregou — verifique a internet'); return; }
+  const linhas = filtrarLinhasCidades(linhasCidadesTabela())
+    .sort((a, b) => textoBusca(a.c.regional || 'zzz').localeCompare(textoBusca(b.c.regional || 'zzz')) || textoBusca(a.c.nome).localeCompare(textoBusca(b.c.nome)));
+  if (!linhas.length) { toast('Nada para exportar com esses filtros'); return; }
+  const dados = [['Prefixo', 'Município', 'Regional', 'Código AS (SCI)', 'Latitude', 'Longitude', 'Coordenada a conferir?', 'Contatos WhatsApp', 'DMCs', 'Áreas de geofonamento']];
+  linhas.forEach(l => {
+    const c = l.c;
+    dados.push([c.prefixo, c.nome, c.regional || '', c.codigoAS || '',
+      l.k.semCoords ? '' : Number(c.coords[0]), l.k.semCoords ? '' : Number(c.coords[1]),
+      l.aConferir ? 'Sim' : 'Não', (c.wa || []).filter(Boolean).join('; '), l.n.dmcs, l.n.areas]);
+  });
+  const ws = XLSX.utils.aoa_to_sheet(dados);
+  ws['!cols'] = [8, 24, 10, 12, 11, 11, 12, 40, 7, 10].map(w => ({ wch: w }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Cidades');
+  XLSX.writeFile(wb, 'GeoFon_Cidades_' + new Date().toISOString().slice(0, 10) + '.xlsx');
 }
 
 function toggleExpandirCidade(cidadeId) {
@@ -13391,10 +13453,10 @@ async function editarCidadeCampo(idx, campo, valor) {
 // Vazamentos JÁ registrados mantêm o ID antigo no nome (ex: SID-EQ1-VAZ001) — só o campo
 // interno "cidade" é atualizado, então filtros e relatórios passam a funcionar
 // corretamente; apenas o texto do ID antigo continua com a sigla anterior.
-async function confirmarMigrarPrefixo(idx) {
+async function confirmarMigrarPrefixo(idx, valorNovo) {
   const c = S.cidades[idx];
   if (!c) return;
-  const novoPrefixo = document.getElementById('prefixo-edit-' + idx).value.trim().toUpperCase();
+  const novoPrefixo = String(valorNovo != null ? valorNovo : (document.getElementById('prefixo-edit-' + idx)?.value || '')).trim().toUpperCase();
   if (!novoPrefixo) { toast('Informe o novo prefixo'); return; }
   if (novoPrefixo === c.prefixo) { toast('O prefixo já é esse'); return; }
   if (S.cidades.find(c2 => c2.id === novoPrefixo)) { toast('Já existe uma cidade com esse prefixo'); return; }
@@ -13442,6 +13504,7 @@ async function confirmarMigrarPrefixo(idx) {
   await setDoc(doc(db, 'cidades', c.prefixo), { removida:true }, { merge:true });
 
   toast(`✓ Migração concluída: ${c.prefixo} → ${novoPrefixo}`);
+  return true;
 }
 
 function editarWACidade(cidIdx, waIdx, valor) {
@@ -13600,24 +13663,61 @@ function addWAField(value) {
 }
 
 // Inicializar campos WA ao abrir modal
-function openModalCidade() {
+// O mesmo modal serve para CADASTRAR (S._editCidadeId vazio) e EDITAR uma cidade da
+// tabela. Antes o Código AS só existia na edição — era preciso salvar e reabrir.
+function prepararModalCidade(c) {
+  S._editCidadeId = c ? c.id : null;
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  set('nc-nome', c ? c.nome : '');
+  set('nc-prefixo', c ? c.prefixo : '');
+  set('nc-regional', c ? (c.regional || '') : '');
+  set('nc-codigoas', c ? (c.codigoAS || '') : '');
+  set('nc-dmcs', '');
+  set('nc-coords', c && c.coords && c.coords.length === 2 ? c.coords.join(', ') : '');
   const list = document.getElementById('nc-wa-list');
-  if (list) { list.innerHTML = ''; addWAField(); addWAField(); }
-  ['nc-nome','nc-prefixo','nc-dmcs','nc-coords'].forEach(id => { const el=document.getElementById(id); if(el) el.value=''; });
+  if (list) {
+    list.innerHTML = '';
+    const contatos = c ? (c.wa || []).filter(Boolean) : [];
+    if (contatos.length) contatos.forEach(w => addWAField(w)); else { addWAField(); if (!c) addWAField(); }
+  }
+  const tit = document.getElementById('nc-titulo'); if (tit) tit.textContent = c ? ('Editar cidade — ' + c.nome) : 'Cadastrar cidade';
+  document.getElementById('nc-dmcs-wrap')?.classList.toggle('hidden', !!c);
+  document.getElementById('nc-aviso-prefixo')?.classList.toggle('hidden', !c);
+  document.getElementById('nc-btn-remover')?.classList.toggle('hidden', !c);
+  const btn = document.getElementById('nc-btn-salvar');
+  if (btn) { btn.disabled = false; btn.innerHTML = '<i class="ti ti-check"></i> ' + (c ? 'Salvar alterações' : 'Salvar cidade'); }
+}
+function openModalCidade() {
+  prepararModalCidade(null);
   openModal('modal-cidade');
+}
+function abrirEditarCidade(cidadeId) {
+  const c = S.cidades.find(x => x.id === cidadeId);
+  if (!c) { toast('Cidade não encontrada'); return; }
+  prepararModalCidade(c);
+  openModal('modal-cidade');
+}
+function removerCidadeDoModal() {
+  const idx = S.cidades.findIndex(x => x.id === S._editCidadeId);
+  if (idx < 0) return;
+  closeModal('modal-cidade');
+  removerCidade(idx);
 }
 
 async function salvarCidade() {
   const nome=document.getElementById('nc-nome').value.trim();
   const pref=document.getElementById('nc-prefixo').value.trim().toUpperCase();
   const regional=document.getElementById('nc-regional').value.trim().toUpperCase();
+  const codigoAS=(document.getElementById('nc-codigoas')?.value || '').replace(/\D/g,'');
   const dmcsRaw=document.getElementById('nc-dmcs').value.trim();
   const waInputs = document.querySelectorAll('.nc-wa-item');
   const wa = [...waInputs].map(i=>i.value.trim()).filter(Boolean);
   const coordsRaw=document.getElementById('nc-coords').value.trim();
+  const editando = S._editCidadeId ? S.cidades.find(x => x.id === S._editCidadeId) : null;
+  if (S._editCidadeId && !editando) { toast('Essa cidade não está mais na lista — feche e abra de novo'); return; }
   if(!nome||!pref){toast('Nome e prefixo são obrigatórios');return;}
   if(!wa.length){toast('Adicione pelo menos um número WhatsApp');return;}
-  if(S.cidades.find(c=>c.id===pref)){toast('Já existe uma cidade com esse prefixo');return;}
+  if((!editando || pref !== editando.prefixo) && S.cidades.find(c=>c.id===pref)){toast('Já existe uma cidade com esse prefixo');return;}
   // A coordenada é usada para sugerir automaticamente a cidade certa pelo GPS no campo.
   // Se ficar em branco, a cidade herdaria silenciosamente o centro de Criciúma (valor
   // padrão antigo) — o que faria o GPS escolher errado perto de qualquer fronteira entre
@@ -13626,15 +13726,43 @@ async function salvarCidade() {
   const p=coordsRaw.split(',').map(s=>parseFloat(s.trim()));
   if(p.length!==2||isNaN(p[0])||isNaN(p[1])){toast('Coordenada inválida — use o formato: -28.6775, -49.3680');return;}
   const coords=p;
+
+  if (editando) {
+    const btn = document.getElementById('nc-btn-salvar');
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="ti ti-loader-2"></i> Salvando...'; }
+    try {
+      const coordsMudou = !editando.coords || editando.coords[0] !== coords[0] || editando.coords[1] !== coords[1];
+      editando.nome = nome; editando.regional = regional; editando.codigoAS = codigoAS; editando.wa = wa;
+      if (coordsMudou) { editando.coords = coords; if (editando.coordsAutomaticas) editando.coordsAutomaticas = false; }
+      await salvarCidadeFirestore(editando);
+      popularSelectRegionais();
+      if (pref !== editando.prefixo) {
+        // Prefixo é o ID do documento: troca = migração completa (pede confirmação).
+        const idx = S.cidades.findIndex(x => x.id === editando.id);
+        const ok = await confirmarMigrarPrefixo(idx, pref);
+        if (!ok) { toast('Dados salvos; o prefixo continua ' + editando.prefixo); }
+      } else {
+        toast('✓ Cidade "' + nome + '" atualizada');
+      }
+      closeModal('modal-cidade');
+      S._editCidadeId = null;
+      renderConfigCidades();
+    } catch (err) {
+      console.error(err);
+      toast('⚠️ Erro ao salvar a cidade: ' + (err.code || err.message || err));
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="ti ti-check"></i> Salvar alterações'; }
+    }
+    return;
+  }
+
   const dmcs=(dmcsRaw?dmcsRaw.split('\n').map(s=>s.trim()).filter(Boolean):['DMC-01']).map(normalizarDMC);
   if (!dmcs.some(d => d.nome === DMC_SEM_DMC)) dmcs.push(normalizarDMC(DMC_SEM_DMC));
-  const novaCidade={id:pref,nome,prefixo:pref,regional:regional||'',dmcs,wa,coords};
+  const novaCidade={id:pref,nome,prefixo:pref,regional:regional||'',codigoAS,dmcs,wa,coords};
   await salvarCidadeFirestore(novaCidade);
   await window.FB.setDoc(window.FB.doc(window.FB.db,'meta','sequencias'), { [pref]: 0 }, { merge:true });
   closeModal('modal-cidade');
   toast('Cidade "' + nome + '" (' + pref + ') adicionada!');
-  ['nc-nome','nc-prefixo','nc-regional','nc-dmcs','nc-coords'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
-  const waList=document.getElementById('nc-wa-list'); if(waList) waList.innerHTML='';
+  prepararModalCidade(null);
 }
 
 async function salvarEquipe() {

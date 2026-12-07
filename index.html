@@ -955,6 +955,8 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
               <option value="semgis">Sem cód. GIS</option>
               <option value="semativos">Macromedidor fora da Gestão de Ativos</option>
               <option value="dup">Possíveis duplicados</option>
+              <option value="sodmc">Só DMCs (sem áreas de geofonamento)</option>
+              <option value="soareas">Só áreas de geofonamento</option>
             </select>
             <button class="btn sm hidden" id="btn-dmc-tab-recalc" onclick="recalcularExtensaoDaTabela()" title="Recalcula a extensão real (rede recortada pelo contorno) dos DMCs do município filtrado">
               <i class="ti ti-ruler-2"></i> Recalcular extensão de rede
@@ -2371,11 +2373,12 @@ function normalizarDMCsCidade(c) {
   if (!c.dmcs.some(d => d.nome === DMC_SEM_DMC)) c.dmcs.push(normalizarDMC(DMC_SEM_DMC));
   return c;
 }
-// Situações que permitem cadastrar pontos/vazamentos nesse DMC — combinado que só
-// "em Estudo" bloqueia (ainda não instalado). DMC sem situação definida (dado antigo,
-// ou "Sem DMC") também é liberado, pra não travar cadastros por falta de informação.
+// Situações que permitem escolher o DMC ao registrar ponto/vazamento. Até 2026-12-07
+// "em Estudo" ficava fora da escolha manual, mas o registro rápido pelo GPS já ligava o
+// ponto ao DMC em Estudo (regra incoerente). Decisão do Lourenço: todas as situações
+// liberadas — "em Estudo" é uma área de geofonamento em estágio mais avançado.
 function dmcPermiteCadastro(d) {
-  return d.situacao !== 'em Estudo';
+  return true;
 }
 // Rótulo de exibição do DMC conforme o contexto: pra equipe de campo (registro de
 // ponto), sempre o NOME (mais legível, o que o técnico reconhece na rua). Pra
@@ -2429,7 +2432,7 @@ const S = {
   // Editável em Configurações → Situação dos DMCs, junto com a própria lista de
   // situações possíveis (situacoesDMC) — que por padrão é a mesma de sempre.
   coresPorSituacaoDMC: {},
-  situacoesDMC: ['em Operação', 'em Instalação', 'em Estudo', 'Dividir DMC'],
+  situacoesDMC: ['Área de geofonamento', 'em Estudo', 'em Instalação', 'em Operação', 'Dividir DMC'],
   campanhaAtual: null,      // { id, dmc, nomeLivre, pontos:[[lat,lng],...], inicioMs } — minha campanha em andamento
   campanhasAtivas: {},      // { campanhaId: {dados do Firestore} } — campanhas de TODOS os usuários (incluindo a própria)
   campanhasPolylines: {},   // { campanhaId: L.Polyline } — referências de desenho no mapa, por mapa (field/pc)
@@ -3106,6 +3109,9 @@ function iniciarSincronizacaoFirestore() {
       if (dados.coresPorDiametro) S.coresPorDiametro = dados.coresPorDiametro;
       if (dados.coresPorSituacaoDMC) S.coresPorSituacaoDMC = dados.coresPorSituacaoDMC;
       if (dados.situacoesDMC && dados.situacoesDMC.length) S.situacoesDMC = dados.situacoesDMC;
+      // "Área de geofonamento" (2026-12-07) entra sempre na lista, mesmo em configurações antigas
+      if (!S.situacoesDMC.includes(SITUACAO_AREA_GEOFON)) S.situacoesDMC = [...S.situacoesDMC, SITUACAO_AREA_GEOFON];
+      S.situacoesDMC = ordenarSituacoesDMC(S.situacoesDMC);
       const cfgOrgEl = document.getElementById('cfg-org'); if (cfgOrgEl) cfgOrgEl.value = S.config.org || '';
       const cfgGpsEl = document.getElementById('cfg-gps'); if (cfgGpsEl) cfgGpsEl.value = S.config.gps || 20;
     }
@@ -3655,6 +3661,21 @@ async function removerRegraCorDiametro(diam) {
 // renomear essa entrada sem atualizar aquela função quebraria essa regra silenciosamente.
 // ================================================================
 const SITUACAO_DMC_PROTEGIDA = 'em Estudo';
+// "Área de geofonamento" (2026-12-07): área cadastrada só para campanhas de geofonamento,
+// que pode ou não virar DMC. Fica fora dos indicadores de DMC (Dividir, sem sigla, resumo),
+// não precisa de sigla, desenha TRACEJADA nos mapas e libera o registro de vazamentos.
+// Também protegida (sem renomear/remover), porque o sistema depende do texto exato.
+const SITUACAO_AREA_GEOFON = 'Área de geofonamento';
+const COR_PADRAO_AREA_GEOFON = '#F08C00';
+function situacaoDMCProtegida(s) { return s === SITUACAO_DMC_PROTEGIDA || s === SITUACAO_AREA_GEOFON; }
+function ehAreaGeofonamento(d) { return !!d && d.situacao === SITUACAO_AREA_GEOFON; }
+// Ordem do ciclo de vida (2026-12-07): Área de geofonamento → em Estudo → em Instalação →
+// em Operação → Dividir DMC; situações criadas em Configurações vêm depois, na ordem delas.
+const ORDEM_SITUACOES_DMC = ['Área de geofonamento', 'em Estudo', 'em Instalação', 'em Operação', 'Dividir DMC'];
+function ordenarSituacoesDMC(lista) {
+  const pos = s => { const i = ORDEM_SITUACOES_DMC.indexOf(s); return i < 0 ? ORDEM_SITUACOES_DMC.length : i; };
+  return (lista || []).map((s, i) => [s, i]).sort((a, b) => pos(a[0]) - pos(b[0]) || a[1] - b[1]).map(x => x[0]);
+}
 
 function renderConfigSituacoesDMC() {
   const el = document.getElementById('config-situacoes-dmc');
@@ -3662,7 +3683,7 @@ function renderConfigSituacoesDMC() {
   el.innerHTML = S.situacoesDMC.length
     ? S.situacoesDMC.map((s, i) => {
         const cor = S.coresPorSituacaoDMC[s] || '';
-        const protegida = s === SITUACAO_DMC_PROTEGIDA;
+        const protegida = situacaoDMCProtegida(s);
         const campoNome = protegida
           ? `<span style="flex:1;min-width:120px;padding:6px 8px;font-size:12.5px;color:var(--text2)" title="Situação usada pelo sistema pra decidir se um DMC está liberado pra cadastro — não pode ser renomeada/removida">${s} 🔒</span>`
           : `<input type="text" value="${s}" style="flex:1;min-width:120px;padding:6px 8px;font-size:12.5px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)" onchange="renomearSituacaoDMC(${i}, this.value)">`;
@@ -3704,7 +3725,7 @@ async function adicionarSituacaoDMC() {
 
 async function renomearSituacaoDMC(indice, novoNomeRaw) {
   const antigo = S.situacoesDMC[indice];
-  if (antigo === SITUACAO_DMC_PROTEGIDA) { renderConfigSituacoesDMC(); return; }
+  if (situacaoDMCProtegida(antigo)) { renderConfigSituacoesDMC(); return; }
   const novoNome = (novoNomeRaw || '').trim();
   if (!novoNome || novoNome === antigo) { renderConfigSituacoesDMC(); return; }
   if (S.situacoesDMC.includes(novoNome)) { toast('Já existe uma situação com esse nome'); renderConfigSituacoesDMC(); return; }
@@ -3752,7 +3773,7 @@ async function editarCorSituacaoDMC(indice, corDigitada) {
 
 async function removerSituacaoDMC(indice) {
   const nome = S.situacoesDMC[indice];
-  if (nome === SITUACAO_DMC_PROTEGIDA) return;
+  if (situacaoDMCProtegida(nome)) return;
   const emUso = S.cidades.reduce((n, c) => n + c.dmcs.filter(d => d.situacao === nome).length, 0);
   const aviso = emUso ? ('\n\n' + emUso + ' DMC(s) estão com essa situação — ficarão sem situação definida (—).') : '';
   if (!confirm('Remover a situação "' + nome + '"?' + aviso)) return;
@@ -9224,9 +9245,26 @@ function resolverCorFeature(ft, tipo, item) {
       const dmc = nome ? c.dmcs.find(d => nomesDMCBatem(d.nome, nome)) : null;
       if (dmc && dmc.corPersonalizada) return dmc.corPersonalizada;
       if (dmc && dmc.situacao && S.coresPorSituacaoDMC[dmc.situacao]) return S.coresPorSituacaoDMC[dmc.situacao];
+      if (ehAreaGeofonamento(dmc)) return COR_PADRAO_AREA_GEOFON;
     }
   }
   return p._corKml || null;
+}
+// DMC (do cadastro) a que pertence uma curva desenhada no mapa
+function dmcDaFeatureMapa(ft, item) {
+  if (!item || !item.cidade) return null;
+  const c = S.cidades.find(x => x.id === item.cidade);
+  const p = (ft && ft.properties) || {};
+  const nome = p.name||p.Name||p.Nome||p.nome||p.DMC||p.dmc||p.NOME||p.Descricao||p.descricao||p.Label||p.label;
+  return c && nome ? c.dmcs.find(d => nomesDMCBatem(d.nome, nome)) || null : null;
+}
+// Estilo final de uma curva nos mapas: cor (resolverCorFeature) + contorno TRACEJADO
+// para as áreas de geofonamento (DMCs ficam com linha contínua).
+function estiloFeatureMapa(ft, tipo, item, corPadrao) {
+  const cor = resolverCorFeature(ft, tipo, item);
+  const estilo = cor ? { ...corPadrao, color: cor, fillColor: cor } : { ...corPadrao };
+  if (tipo === 'dmc') estilo.dashArray = ehAreaGeofonamento(dmcDaFeatureMapa(ft, item)) ? '8 6' : null;
+  return estilo;
 }
 
 // Chamada quando a config de cores-por-diâmetro muda (local ou de outro dispositivo,
@@ -9247,8 +9285,7 @@ function redesenharCamadasComCorAtualizada() {
           if (layer.eachLayer) { aplicarEstilo(layer); return; }
           const ft = layer.feature;
           if (!ft) return;
-          const cor = resolverCorFeature(ft, tipo, item);
-          const estilo = cor ? { ...corPadrao, color: cor, fillColor: cor } : corPadrao;
+          const estilo = estiloFeatureMapa(ft, tipo, item, corPadrao);
           if (layer.setStyle) layer.setStyle(estilo);
         });
       };
@@ -9320,10 +9357,7 @@ async function carregarGeometriaCamada(tipo, camadaId) {
           const geoDesenho = conexoesRede.length ? { type: 'FeatureCollection', features: geojson.features.filter(ft => !ehFeatureConexao(ft)) } : geojson;
           const grupoVisivel = L.geoJSON(geoDesenho, {
             pane: nomePane,
-            style: (ft) => {
-              const cor = resolverCorFeature(ft, tipo, item);
-              return cor ? { ...corPadrao, color: cor, fillColor: cor } : corPadrao;
-            },
+            style: (ft) => estiloFeatureMapa(ft, tipo, item, corPadrao),
             pointToLayer: (ft, ll) => {
               const cor = resolverCorFeature(ft, tipo, item);
               const estilo = cor ? { ...corPadrao, color: cor, fillColor: cor } : corPadrao;
@@ -11622,6 +11656,7 @@ function aplicarVistaDMCs() {
 // Situação de divisão de um DMC: 'dividir' (passa de algum limite com dado real),
 // 'verificar' (só a extensão aproximada passa de 30 km) ou '' (ok / sem dado).
 function avaliarDivisaoDMC(d) {
+  if (ehAreaGeofonamento(d)) return { nivel: '', motivos: [] }; // área de geofonamento não é DMC
   const motivos = [];
   if (d.ligacoes != null && Number(d.ligacoes) > LIMITE_DIVISAO_DMC.ligacoes)
     motivos.push(Number(d.ligacoes).toLocaleString('pt-BR') + ' ligações (limite ' + LIMITE_DIVISAO_DMC.ligacoes.toLocaleString('pt-BR') + ')');
@@ -11723,7 +11758,8 @@ function renderDMCsTabela() {
   garantirContornosDMCTabela(!!el.offsetParent);
 
   const todas = linhasDMCsTabela();
-  const comDMC = todas.filter(l => l.d);
+  const comDMC = todas.filter(l => l.d && !ehAreaGeofonamento(l.d));
+  const nAreas = todas.filter(l => l.d && ehAreaGeofonamento(l.d)).length;
   const resumoEl = document.getElementById('dmc-tab-resumo');
   if (resumoEl) {
     const nDividir = comDMC.filter(l => l.div.nivel === 'dividir').length;
@@ -11733,6 +11769,7 @@ function renderDMCsTabela() {
     const munComDMC = new Set(comDMC.map(l => l.c.id)).size;
     const nDup = comDMC.filter(l => l.dup).length;
     resumoEl.innerHTML = '<b>' + comDMC.length + '</b> DMCs em <b>' + munComDMC + '</b> municípios' +
+      (nAreas ? ' (+ <b>' + nAreas + '</b> área(s) de geofonamento)' : '') +
       ' · <b style="color:' + (nDividir ? 'var(--red)' : 'inherit') + '">' + nDividir + '</b> precisam ser divididos' +
       (nVerificar ? ' · <b>' + nVerificar + '</b> a verificar' : '') +
       ' · ' + nSemSigla + ' sem sigla · ' + nSemContorno + ' sem contorno' +
@@ -11758,6 +11795,9 @@ function renderDMCsTabela() {
     if (S._dmcTabFiltro === 'semgis' && l.d.codigoGis) return false;
     if (S._dmcTabFiltro === 'semativos' && !(l.d.macromedidor && macroPermiteCadastroAtivos(l.d.macromedidor) && !l.d.macroCadastroAtivos)) return false;
     if (S._dmcTabFiltro === 'dup' && !l.dup) return false;
+    if (S._dmcTabFiltro === 'sodmc' && ehAreaGeofonamento(l.d)) return false;
+    if (S._dmcTabFiltro === 'soareas' && !ehAreaGeofonamento(l.d)) return false;
+    if (S._dmcTabFiltro === 'semsigla' && ehAreaGeofonamento(l.d)) return false; // área não precisa de sigla
     return true;
   });
   const { col, dir } = S._dmcTabOrdem;
@@ -11798,12 +11838,12 @@ function renderDMCsTabela() {
           '<td><div style="display:flex;justify-content:flex-end"><button class="btn sm" onclick="adicionarDMCManual(\'' + l.c.id + '\')"><i class="ti ti-plus"></i>DMC</button></div></td></tr>';
       }
       const d = l.d;
-      const corSit = d.situacao && (d.corPersonalizada || S.coresPorSituacaoDMC[d.situacao]);
+      const corSit = d.situacao && (d.corPersonalizada || S.coresPorSituacaoDMC[d.situacao] || (ehAreaGeofonamento(d) ? COR_PADRAO_AREA_GEOFON : null));
       const sit = d.situacao
         ? (corSit ? '<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:' + corSit + ';margin-right:5px;vertical-align:middle"></span>' : '') + escHtml(d.situacao)
         : '<span style="color:var(--text3)">—</span>';
-      const ligAlta = d.ligacoes != null && Number(d.ligacoes) > LIMITE_DIVISAO_DMC.ligacoes;
-      const extAlta = d.extensaoRede != null && Number(d.extensaoRede) > LIMITE_DIVISAO_DMC.extensaoM;
+      const ligAlta = !ehAreaGeofonamento(d) && d.ligacoes != null && Number(d.ligacoes) > LIMITE_DIVISAO_DMC.ligacoes;
+      const extAlta = !ehAreaGeofonamento(d) && d.extensaoRede != null && Number(d.extensaoRede) > LIMITE_DIVISAO_DMC.extensaoM;
       const extTxt = l.ext == null ? '—'
         : (l.extAprox ? '<span title="Aproximada — extensão percorrida em campanhas; a real precisa do contorno e da rede">~' + formatarExtensao(l.ext) + '</span>' : formatarExtensao(l.ext));
       const infoKml = l.contorno ? infoUploadCamada(l.contorno) : '';
@@ -11817,7 +11857,7 @@ function renderDMCsTabela() {
           : '<span style="color:var(--text3)">—</span>';
       return '<tr' + (l.div.nivel === 'dividir' ? ' style="background:rgba(226,75,74,.06)"' : '') + '>' + mun +
         '<td style="font-weight:600">' + escHtml(d.nome) + (l.dup ? ' <span class="badge media" style="cursor:pointer" title="Há outro DMC com nome parecido neste município — abra o Editar e use Juntar" onclick="abrirEditarDMC(\'' + l.c.id + '\',' + l.idx + ')">duplicado?</span>' : '') + '</td>' +
-        '<td style="font-family:monospace;font-size:11px">' + (d.sigla ? escHtml(d.sigla) : '<span style="color:var(--amber);font-family:inherit">sem sigla</span>') + '</td>' +
+        '<td style="font-family:monospace;font-size:11px">' + (d.sigla ? escHtml(d.sigla) : ehAreaGeofonamento(d) ? '<span style="color:var(--text3);font-family:inherit">—</span>' : '<span style="color:var(--amber);font-family:inherit">sem sigla</span>') + '</td>' +
         '<td style="font-family:monospace;font-size:11px">' + (d.codigoGis ? escHtml(d.codigoGis) : '<span style="color:var(--text3);font-family:inherit">—</span>') + '</td>' +
         '<td style="white-space:nowrap">' + sit + '</td>' +
         '<td style="white-space:nowrap">' + htmlMacromedidorDMC(d) + '</td>' +
@@ -12275,12 +12315,15 @@ function exportarDMCsTabelaXLSX() {
     if (S._dmcTabFiltro === 'semgis' && l.d.codigoGis) return false;
     if (S._dmcTabFiltro === 'semativos' && !(l.d.macromedidor && macroPermiteCadastroAtivos(l.d.macromedidor) && !l.d.macroCadastroAtivos)) return false;
     if (S._dmcTabFiltro === 'dup' && !l.dup) return false;
+    if (S._dmcTabFiltro === 'sodmc' && ehAreaGeofonamento(l.d)) return false;
+    if (S._dmcTabFiltro === 'soareas' && !ehAreaGeofonamento(l.d)) return false;
+    if (S._dmcTabFiltro === 'semsigla' && ehAreaGeofonamento(l.d)) return false; // área não precisa de sigla
     return true;
   }).sort((a, b) => textoBusca(a.c.nome).localeCompare(textoBusca(b.c.nome)) || textoBusca(a.d.nome).localeCompare(textoBusca(b.d.nome)));
   if (!linhas.length) { toast('Nada para exportar com esses filtros'); return; }
-  const dados = [['Município', 'Sigla município', 'Regional', 'DMC (nome)', 'Sigla DMC', 'Cód. GIS', 'Situação', 'Macromedidor', 'Na Gestão de Ativos', 'Supervisório', 'FP disponível', 'Ligações', 'Pontos de pressão', 'Volume médio mensal (m³)', 'Vazão média (m³/h)', 'Extensão de rede (km)', 'Extensão aproximada?', 'Contorno KML', 'Vazamentos', 'Divisão', 'Motivo']];
+  const dados = [['Município', 'Sigla município', 'Regional', 'Tipo', 'DMC (nome)', 'Sigla DMC', 'Cód. GIS', 'Situação', 'Macromedidor', 'Na Gestão de Ativos', 'Supervisório', 'FP disponível', 'Ligações', 'Pontos de pressão', 'Volume médio mensal (m³)', 'Vazão média (m³/h)', 'Extensão de rede (km)', 'Extensão aproximada?', 'Contorno KML', 'Vazamentos', 'Divisão', 'Motivo']];
   linhas.forEach(l => dados.push([
-    l.c.nome, l.c.prefixo, l.c.regional || '', l.d.nome, l.d.sigla || '',
+    l.c.nome, l.c.prefixo, l.c.regional || '', ehAreaGeofonamento(l.d) ? 'Área de geofonamento' : 'DMC', l.d.nome, l.d.sigla || '',
     l.d.codigoGis ? (/^[1-9]\d{0,14}$/.test(String(l.d.codigoGis)) ? Number(l.d.codigoGis) : String(l.d.codigoGis)) : '',
     l.d.situacao || '', l.d.macromedidor || '',
     macroPermiteCadastroAtivos(l.d.macromedidor) ? (l.d.macroCadastroAtivos ? 'Sim' : 'Não') : '',
@@ -12292,7 +12335,7 @@ function exportarDMCsTabelaXLSX() {
     l.div.nivel === 'dividir' ? 'Dividir' : l.div.nivel === 'verificar' ? 'Verificar' : '', l.div.motivos.join('; ')
   ]));
   const ws = XLSX.utils.aoa_to_sheet(dados);
-  ws['!cols'] = [18, 8, 12, 26, 22, 10, 14, 16, 11, 12, 10, 9, 10, 12, 11, 9, 11, 10, 9, 9, 9, 50].map(w => ({ wch: w }));
+  ws['!cols'] = [18, 8, 12, 20, 26, 22, 10, 14, 16, 11, 12, 10, 9, 10, 12, 11, 9, 11, 10, 9, 9, 9, 50].map(w => ({ wch: w }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'DMCs');
   const hoje = new Date().toISOString().slice(0, 10);
@@ -12453,9 +12496,9 @@ function textoRedeCidade(cidadeId) {
 // existem e quantos já estão liberados pra cadastro (situação diferente de "em Estudo").
 function resumoDMCsTexto(c) {
   const reais = c.dmcs.filter(d => d.nome !== DMC_SEM_DMC);
-  const liberados = reais.filter(dmcPermiteCadastro).length;
+  const areas = reais.filter(ehAreaGeofonamento).length;
   return reais.length
-    ? `${reais.length} DMC(s) — ${liberados} liberado(s) para cadastro`
+    ? `${reais.length - areas} DMC(s)` + (areas ? ` + ${areas} área(s) de geofonamento` : '')
     : 'Nenhum DMC cadastrado ainda';
 }
 
@@ -13099,7 +13142,7 @@ async function processarPlanilhaDMCs(wb) {
       // O nome do DMC não é sobrescrito aqui de propósito: ele pode já estar em uso
       // em vazamentos registrados, e trocar sozinho quebraria esse vínculo.
       if (ligacoes != null && !isNaN(ligacoes)) dmc.ligacoes = ligacoes;
-      if (situacao) dmc.situacao = situacao;
+      if (situacao && !ehAreaGeofonamento(dmc)) dmc.situacao = situacao; // área de geofonamento só muda à mão
       aplicarCamposTecnicosPlanilhaDMC(dmc, tec);
       atualizados++;
     } else {

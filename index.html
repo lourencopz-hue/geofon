@@ -2622,12 +2622,13 @@ window.addEventListener('firebase-ready', () => {
     const userRef = window.FB.doc(window.FB.db, 'usuarios', user.uid);
     let snap = await window.FB.getDoc(userRef);
     if (!snap.exists()) {
-      // Primeiro login: cria como pendente (ou admin se for o primeiro usuário do sistema)
-      const usuariosSnap = await window.FB.getDoc(window.FB.doc(window.FB.db, 'meta', 'contadores'));
-      const ehPrimeiro = !usuariosSnap.exists();
+      // Primeiro login: cria sempre como pendente — um admin do setor aprova depois.
+      // (30/11/2026, auditoria: saiu o "primeiro usuário do sistema vira admin", que lia
+      // meta/contadores; se esse documento sumisse, o próximo cadastro viraria admin. As
+      // regras do Firestore agora só aceitam o cadastro novo como 'pendente'.)
       const novoDoc = {
         nome:user.displayName||'', email:user.email, foto:user.photoURL||'',
-        role: ehPrimeiro ? 'admin' : 'pendente',
+        role: 'pendente',
         // Enquanto a Fase 3 (seletor de "Setor desejado" no formulário de solicitação
         // de acesso) não existe, todo cadastro novo entra em SEPES — hoje é o único
         // setor realmente em uso, então isso mantém o comportamento atual sem mudança.
@@ -2635,7 +2636,6 @@ window.addEventListener('firebase-ready', () => {
         cidade:'', equipe:'', criadoEm: window.FB.serverTimestamp()
       };
       await window.FB.setDoc(userRef, novoDoc);
-      if (ehPrimeiro) await window.FB.setDoc(window.FB.doc(window.FB.db,'meta','contadores'), { inicializado:true });
       snap = await window.FB.getDoc(userRef);
     }
     S.userDoc = snap.data();

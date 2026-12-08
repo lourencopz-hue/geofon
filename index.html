@@ -3083,7 +3083,7 @@ function iniciarSincronizacaoFirestore() {
   // mas continuam no banco (auditoria/histórico), só marcados com cancelado:true
   if (unsubLeaks) unsubLeaks();
   unsubLeaks = onSnapshot(query(collection(db, 'leaks'), where('setor','==', setorAtual()), orderBy('criadoEm','asc')), snap => {
-    S.leaks = snap.docs.map(d => d.data()).filter(l => !l.cancelado);
+    S.leaks = snap.docs.map(leakDoBanco).filter(l => l && !l.cancelado);
     addFieldMarkers();
     renderLeakList();
   renderLeakListDesktop();
@@ -3190,6 +3190,7 @@ function iniciarSincronizacaoFirestore() {
     const janelaMs = Date.now() - 60*24*60*60*1000;
     const todasAtivas = {};
     snap.docs.forEach(docSnap => {
+      if (!ID_DOC_OK.test(docSnap.id)) { console.warn('Campanha ignorada (código fora do padrão):', docSnap.id); return; }
       const dados = docSnap.data();
       if (dados.removida) return;
       const finalizadoMs = dados.finalizadoEm?.toMillis ? dados.finalizadoEm.toMillis() : null;
@@ -3255,7 +3256,7 @@ function popularSelectTipos() {
   if (!sel) return;
   const cur = sel.value;
   sel.innerHTML = '<option value="">Selecione o tipo...</option>' +
-    S.tiposVazamento.map(t => `<option value="${t.id}">${t.nome}</option>`).join('');
+    S.tiposVazamento.map(t => `<option value="${t.id}">${escHtml(t.nome)}</option>`).join('');
   if (cur) sel.value = cur;
 }
 
@@ -3265,7 +3266,7 @@ function popularSelectServicos() {
   if (!sel) return;
   const cur = sel.value;
   sel.innerHTML = '<option value="">Selecione o serviço...</option>' +
-    S.servicos.map(s => `<option value="${s.id}">${s.codigo} - ${s.descricao}</option>`).join('');
+    S.servicos.map(s => `<option value="${s.id}">${escHtml(s.codigo)} - ${s.descricao}</option>`).join('');
   if (cur) sel.value = cur;
 }
 
@@ -3489,7 +3490,7 @@ function renderConfigTipos() {
         style="flex:1;padding:6px 8px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)">
       <select onchange="editarTipo('${t.id}','servicoPadrao',this.value)" style="font-size:11px;padding:6px 6px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text);width:160px">
         <option value="">Sem serviço padrão</option>
-        ${S.servicos.map(s=>`<option value="${s.id}" ${t.servicoPadrao===s.id?'selected':''}>${s.codigo}</option>`).join('')}
+        ${S.servicos.map(s=>`<option value="${s.id}" ${t.servicoPadrao===s.id?'selected':''}>${escHtml(s.codigo)}</option>`).join('')}
       </select>
       <button onclick="removerTipo('${t.id}')" style="background:none;border:1px solid var(--border);border-radius:var(--radius);padding:5px 8px;cursor:pointer;color:var(--red)">
         <i class="ti ti-trash" style="font-size:12px"></i>
@@ -3544,7 +3545,7 @@ function popularSelectGeofoneEquipe() {
   if (!sel) return;
   const cur = sel.value;
   sel.innerHTML = '<option value="">Sem geofone padrão</option>' +
-    S.geofones.map(g => `<option value="${g.id}">${g.nome}</option>`).join('');
+    S.geofones.map(g => `<option value="${g.id}">${escHtml(g.nome)}</option>`).join('');
   if (cur) sel.value = cur;
 }
 
@@ -4422,7 +4423,7 @@ function abrirPainelCampanha() {
   const sel = document.getElementById('campanha-dmc');
   sel.innerHTML = '<option value="">Campanha livre (sem DMC)</option>' +
     S.cidades.flatMap(c => c.dmcs.map(d => ({c,d})))
-      .map(({c,d}) => `<option value="${c.id}::${d.nome}">${c.prefixo} - ${d.nome}</option>`).join('');
+      .map(({c,d}) => `<option value="${c.id}::${escHtml(d.nome)}">${escHtml(c.prefixo)} - ${escHtml(d.nome)}</option>`).join('');
 
   // Reseta o formulário de campanha livre a cada abertura — começa fechado
   document.getElementById('campanha-livre-form-wrap').classList.add('hidden');
@@ -4481,7 +4482,7 @@ function renderCampanhasProgramadasCelular() {
     return `<div class="leak-item" onclick="iniciarCampanhaProgramada('${id}')" style="cursor:pointer">
       <div class="leak-dot media"></div>
       <div class="leak-info">
-        <div class="lid">${c.nome}</div>
+        <div class="lid">${escHtml(c.nome)}</div>
         <div class="lmeta">${equipesTxt}</div>
         ${infoParticipantes}
       </div>
@@ -4863,13 +4864,13 @@ function redesenharCampanhasNoMapa() {
         if (!mapa.hasLayer(S.campanhasPolylines[id][chave])) S.campanhasPolylines[id][chave].addTo(mapa);
         S.campanhasPolylines[id][chave].setLatLngs(pontos);
         S.campanhasPolylines[id][chave].setStyle(estilo);
-        S.campanhasPolylines[id][chave].setPopupContent('<b>' + dados.nome + '</b><br><small>' + (dados.usuarioNome||'') + statusTxt + '</small>');
+        S.campanhasPolylines[id][chave].setPopupContent('<b>' + escHtml(dados.nome) + '</b><br><small>' + escHtml(dados.usuarioNome||'') + statusTxt + '</small>');
       } else {
         // Pane própria, acima de DMC e Rede (ver criarPanesDeCamadas) — sem isso, o
         // trajeto de campanha ficaria por baixo dos polígonos de DMC/rede (que agora têm
         // prioridade de camada fixa), dificultando ver/clicar nele por cima dessas áreas.
         const linha = L.polyline(pontos, { ...estilo, pane: 'paneCampanhas' }).addTo(mapa);
-        linha.bindPopup('<b>' + dados.nome + '</b><br><small>' + (dados.usuarioNome||'') + statusTxt + '</small>');
+        linha.bindPopup('<b>' + escHtml(dados.nome) + '</b><br><small>' + escHtml(dados.usuarioNome||'') + statusTxt + '</small>');
         S.campanhasPolylines[id][chave] = linha;
       }
     });
@@ -4927,8 +4928,8 @@ function renderTrajetosToggleList(elId, modo) {
     return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">
       <div style="width:10px;height:10px;border-radius:50%;background:${cor};flex-shrink:0;opacity:${visivel?1:0.35}"></div>
       <div style="flex:1;min-width:0">
-        <div style="font-size:12px;font-weight:500">${c.usuarioNome||'—'} <span style="color:var(--text2);font-weight:400">· ${statusTxt}</span></div>
-        <div style="font-size:10.5px;color:var(--text2)">${c.nome}</div>
+        <div style="font-size:12px;font-weight:500">${escHtml(c.usuarioNome||'—')} <span style="color:var(--text2);font-weight:400">· ${statusTxt}</span></div>
+        <div style="font-size:10.5px;color:var(--text2)">${escHtml(c.nome)}</div>
       </div>
       <button onclick="toggleVisibilidadeCampanha('${id}')" style="background:none;border:1px solid var(--border);border-radius:var(--radius);padding:4px 8px;cursor:pointer;color:${visivel?'var(--text)':'var(--text3)'}" title="${visivel?'Ocultar do mapa':'Mostrar no mapa'}">
         <i class="ti ${visivel?'ti-eye':'ti-eye-off'}" style="font-size:14px"></i>
@@ -4973,7 +4974,7 @@ function atualizarMarcadorTecnico(id, dados, pontos) {
   const cor = dados.cor || corPadraoPorUid(dados.usuarioUid);
   const ehMinha = dados.usuarioUid === S.user?.uid;
   const statusTxt = dados.pausada ? ' · pausada' : (dados.ativa ? ' · em campo agora' : ' · finalizada');
-  const popupTxt = '<b>' + (dados.usuarioNome||'Técnico') + '</b><br><small>' + dados.nome + statusTxt + '</small>';
+  const popupTxt = '<b>' + escHtml(dados.usuarioNome||'Técnico') + '</b><br><small>' + escHtml(dados.nome) + statusTxt + '</small>';
 
   if (!S.campanhasMarcadores[id]) S.campanhasMarcadores[id] = {};
   [{ mapa: mapField, chave: 'field' }, { mapa: mapPC, chave: 'pc' }].forEach(({ mapa, chave }) => {
@@ -5015,8 +5016,8 @@ function renderCampanhasColegas() {
     return `<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--border)">
       <div style="width:10px;height:10px;border-radius:50%;background:${cor};flex-shrink:0"></div>
       <div style="flex:1;min-width:0">
-        <div style="font-size:12px;font-weight:500">${c.usuarioNome||'—'}${ehMinha?' (você)':''}</div>
-        <div style="font-size:10.5px;color:var(--text2)">${c.nome} · ${distTxt}</div>
+        <div style="font-size:12px;font-weight:500">${escHtml(c.usuarioNome||'—')}${ehMinha?' (você)':''}</div>
+        <div style="font-size:10.5px;color:var(--text2)">${escHtml(c.nome)} · ${distTxt}</div>
       </div>
       ${botaoEncerrar}
     </div>`;
@@ -5044,7 +5045,7 @@ function popularSelectDMCProgramacao() {
   const sel = document.getElementById('prog-dmc');
   const c = S.cidades.find(c => c.id === cid);
   sel.innerHTML = '<option value="">Campanha livre (sem DMC)</option>' +
-    (c ? c.dmcs.map(d => `<option value="${d.nome}">${labelDMCGestao(d)}</option>`).join('') : '');
+    (c ? c.dmcs.map(d => `<option value="${escHtml(d.nome)}">${escHtml(labelDMCGestao(d))}</option>`).join('') : '');
 }
 
 function renderProgEquipesCheckboxes() {
@@ -5119,7 +5120,7 @@ function renderCampanhasProgramadasDesktop() {
       : null;
     return `<div class="card" style="margin-bottom:8px">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-        <span style="font-size:13px;font-weight:600;flex:1">${c.nome}</span>
+        <span style="font-size:13px;font-weight:600;flex:1">${escHtml(c.nome)}</span>
         <span class="badge ${cor}">${label}</span>
       </div>
       <div style="font-size:11px;color:var(--text2)">Equipes designadas: ${equipesTxt}</div>
@@ -5752,7 +5753,7 @@ function escopoDMC_abrir(uid) {
   if (!u) return;
   const e = escopoDMC_doUsuario(u);
   _escopoDMCEdicao = { uid, regionais: new Set(e.regionais), cidades: new Set(e.cidades) };
-  document.getElementById('escopo-dmc-usuario').innerHTML = '<b>' + (u.nome || u.email) + '</b> — ' + u.email;
+  document.getElementById('escopo-dmc-usuario').innerHTML = '<b>' + escHtml(u.nome || u.email) + '</b> — ' + escHtml(u.email);
   document.getElementById('escopo-dmc-busca').value = '';
   const regionais = [...new Set(S.cidades.map(c => c.regional).filter(Boolean))].sort();
   document.getElementById('escopo-dmc-regionais').innerHTML = regionais.length
@@ -5825,7 +5826,7 @@ function popularSelectEditorDMCCidade() {
   if (!sel) return;
   const atual = sel.value;
   const ordenadas = [...S.cidades].sort((a,b)=>a.nome.localeCompare(b.nome));
-  const opt = c => `<option value="${c.id}">${c.nome}</option>`;
+  const opt = c => `<option value="${c.id}">${escHtml(c.nome)}</option>`;
   if (S.userDoc?.role === 'admin') {
     sel.innerHTML = '<option value="">Selecione a cidade...</option>' + ordenadas.map(opt).join('');
   } else {
@@ -5881,7 +5882,7 @@ async function editorDMC_popularSelectDMC() {
   // Ordem alfabética (números em ordem natural: "DMC 2" antes de "DMC 10")
   dmcs.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { numeric: true, sensitivity: 'base' }));
   selDMC.innerHTML = '<option value="">Todos os DMCs vinculados desta cidade</option>' +
-    dmcs.map(d => `<option value="${d.nome}">${d.nome}</option>`).join('');
+    dmcs.map(d => `<option value="${escHtml(d.nome)}">${escHtml(d.nome)}</option>`).join('');
   selDMC.disabled = false;
   if (!dmcs.length) toast('Essa cidade ainda não tem nenhum DMC com KML vinculado');
 }
@@ -6108,8 +6109,8 @@ async function editorDMC_corrigirDuplicidade(cidadeId, nomeDMC, camadaIds) {
       <span style="width:14px;height:14px;border-radius:3px;background:${v.cor};flex-shrink:0"></span>
       <div style="flex:1;font-size:12px;line-height:1.5">
         <b>Versão ${v.n}</b>${k === 0 ? ' <span style="color:var(--text3)">(mais recente)</span>' : ''}<br>
-        <span style="color:var(--text2)">${fmtData(ms(v.item))}${(v.item.atualizadoPorNome || v.item.criadoPorNome) ? ' · ' + (v.item.atualizadoPorNome || v.item.criadoPorNome) : ''}</span><br>
-        <span style="color:var(--text2)">${v.areaHa.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} ha · ${v.vertices} vértices · arquivo: ${v.item.nome || v.item.id}${v.outros ? ' (+' + v.outros + ' outro(s) DMC no arquivo)' : ''}</span>
+        <span style="color:var(--text2)">${fmtData(ms(v.item))}${(v.item.atualizadoPorNome || v.item.criadoPorNome) ? ' · ' + escHtml(v.item.atualizadoPorNome || v.item.criadoPorNome) : ''}</span><br>
+        <span style="color:var(--text2)">${v.areaHa.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} ha · ${v.vertices} vértices · arquivo: ${escHtml(v.item.nome || v.item.id)}${v.outros ? ' (+' + v.outros + ' outro(s) DMC no arquivo)' : ''}</span>
       </div>
       <button class="btn sm" onclick="editorDMC__versaoVer(${k})">Ver</button>
       <button class="btn sm primary" onclick="editorDMC__versaoEscolher(${k})">Manter esta</button>
@@ -6496,7 +6497,7 @@ function editorDMC_perguntarVinculo(layer, cidadeSugerida) {
     // (Fase 4) Só oferece cidades em que o usuário pode editar
     const cidadesPermitidas = [...S.cidades].filter(c => editorDMC_podeEditarCidade(c.id)).sort((a,b)=>a.nome.localeCompare(b.nome));
     selCidade.innerHTML = '<option value="">Selecione...</option>' +
-      cidadesPermitidas.map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
+      cidadesPermitidas.map(c => `<option value="${c.id}">${escHtml(c.nome)}</option>`).join('');
     selCidade.value = cidadesPermitidas.some(c => c.id === cidadeSugerida) ? cidadeSugerida : '';
     document.getElementById('vincular-editor-dmc-novo-nome').value = '';
     editorDMC_atualizarSelectVinculo();
@@ -6513,7 +6514,7 @@ function editorDMC_atualizarSelectVinculo() {
   const c = S.cidades.find(c => c.id === cidadeId);
   const sel = document.getElementById('vincular-editor-dmc-select');
   const candidatos = c ? c.dmcs.filter(d => d.nome !== DMC_SEM_DMC) : [];
-  sel.innerHTML = '<option value="">Selecione...</option>' + candidatos.map(d => `<option value="${d.nome}">${d.nome}</option>`).join('');
+  sel.innerHTML = '<option value="">Selecione...</option>' + candidatos.map(d => `<option value="${escHtml(d.nome)}">${escHtml(d.nome)}</option>`).join('');
 }
 
 async function editorDMC_resolverVinculo(modo) {
@@ -6884,16 +6885,16 @@ function popupHtml(l) {
     partes.push(`<button onclick="reenviarFotosDoLeak('${l.id}')" style="display:flex;align-items:center;gap:5px;padding:5px 10px;font-size:11px;border:1px solid #ccc;border-radius:6px;background:#fff;color:#333;cursor:pointer;margin-bottom:6px"><i class="ti ti-share" style="font-size:12px"></i> Reenviar foto(s)</button>`);
   }
 
-  if (cfg.tipo && l.tipo) partes.push(`<div style="font-size:12.5px;font-weight:500">${l.tipo}</div>`);
-  if (cfg.severidade) partes.push(`<span style="color:${c};font-weight:700;font-size:11.5px">${l.severidade.toUpperCase()}</span>`);
-  if (cfg.dmc && l.dmc) partes.push(`<div style="font-size:11.5px;color:#555">DMC: ${l.dmc}</div>`);
-  if (cfg.rua && l.rua) partes.push(`<div style="font-size:11.5px;color:#555">Endereço: ${l.rua}</div>`);
-  if (cfg.servico && l.servico) partes.push(`<div style="font-size:11px;color:#666">${l.servico}</div>`);
-  if (cfg.diam && l.diam) partes.push(`<div style="font-size:11px;color:#666">Ø ${l.diam}mm</div>`);
-  if (cfg.pavimento && l.pavimento) partes.push(`<div style="font-size:11px;color:#666">Pavimento: ${LABEL_PAVIMENTO_PARECER[l.pavimento] || (l.pavimento==='sem_revestimento'?'sem revestimento':l.pavimento)}</div>`);
-  if (cfg.desc && l.desc) partes.push(`<div style="font-size:11px;color:#666;margin-top:3px">${l.desc}</div>`);
-  if (cfg.parecer && (l.tipo || l.desc)) partes.push(`<div style="font-size:11px;color:#666;margin-top:3px">${gerarParecerAutomatico(l)}</div>`);
-  if (cfg.data) partes.push(`<div style="font-size:10.5px;color:#888;margin-top:4px">${l.data}</div>`);
+  if (cfg.tipo && l.tipo) partes.push(`<div style="font-size:12.5px;font-weight:500">${escHtml(l.tipo)}</div>`);
+  if (cfg.severidade) partes.push(`<span style="color:${c};font-weight:700;font-size:11.5px">${escHtml(String(l.severidade).toUpperCase())}</span>`);
+  if (cfg.dmc && l.dmc) partes.push(`<div style="font-size:11.5px;color:#555">DMC: ${escHtml(l.dmc)}</div>`);
+  if (cfg.rua && l.rua) partes.push(`<div style="font-size:11.5px;color:#555">Endereço: ${escHtml(l.rua)}</div>`);
+  if (cfg.servico && l.servico) partes.push(`<div style="font-size:11px;color:#666">${escHtml(l.servico)}</div>`);
+  if (cfg.diam && l.diam) partes.push(`<div style="font-size:11px;color:#666">Ø ${escHtml(l.diam)}mm</div>`);
+  if (cfg.pavimento && l.pavimento) partes.push(`<div style="font-size:11px;color:#666">Pavimento: ${escHtml(LABEL_PAVIMENTO_PARECER[l.pavimento] || (l.pavimento==='sem_revestimento'?'sem revestimento':l.pavimento))}</div>`);
+  if (cfg.desc && l.desc) partes.push(`<div style="font-size:11px;color:#666;margin-top:3px">${escHtml(l.desc)}</div>`);
+  if (cfg.parecer && (l.tipo || l.desc)) partes.push(`<div style="font-size:11px;color:#666;margin-top:3px">${escHtml(gerarParecerAutomatico(l))}</div>`);
+  if (cfg.data) partes.push(`<div style="font-size:10.5px;color:#888;margin-top:4px">${escHtml(l.data)}</div>`);
 
   return partes.join('');
 }
@@ -6910,7 +6911,7 @@ function updatePCSidebar(filtered) {
       <div class="leak-dot ${l.severidade}"></div>
       <div class="leak-info">
         <div class="lid">${l.id}</div>
-        <div class="lmeta">${l.dmc}</div>
+        <div class="lmeta">${escHtml(l.dmc)}</div>
       </div>
     </div>`).join('');
 }
@@ -7012,7 +7013,7 @@ function onFiltroRegionalChange(idRegional, idCidade) {
   if (!selCidade) return;
   const cidadesFiltradas = regional ? S.cidades.filter(c => c.regional === regional) : S.cidades;
   selCidade.innerHTML = '<option value="">Todas as cidades</option>' +
-    cidadesFiltradas.map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
+    cidadesFiltradas.map(c => `<option value="${c.id}">${escHtml(c.nome)}</option>`).join('');
 }
 
 // Atualiza a lista de DMC quando a cidade do ponto em complementação muda
@@ -7052,7 +7053,7 @@ function quickCidadeChange() {
   // DMC do modo completo (só relevante se a seção estiver expandida, mas já populamos sempre)
   const c = S.cidades.find(c => c.id === cid);
   const selDmc = document.getElementById('quick-dmc');
-  if (selDmc) selDmc.innerHTML = '<option value="">Selecione o DMC...</option>' + (c?.dmcs||[]).filter(d => dmcPermiteCadastro(d) || d.nome === DMC_SEM_DMC).map(d => `<option value="${d.nome}">${d.nome}</option>`).join('');
+  if (selDmc) selDmc.innerHTML = '<option value="">Selecione o DMC...</option>' + (c?.dmcs||[]).filter(d => dmcPermiteCadastro(d) || d.nome === DMC_SEM_DMC).map(d => `<option value="${escHtml(d.nome)}">${escHtml(d.nome)}</option>`).join('');
   updateIdPreviewQuick();
 }
 
@@ -7122,8 +7123,8 @@ function renderRegisterPendingList() {
       <div class="leak-dot ${l.severidade}"></div>
       <div class="leak-info">
         <div class="lid">${l.id} ${notificado}</div>
-        <div class="ltype">${l.tipo || '(tipo não definido ainda)'}</div>
-        <div class="lmeta">${c?c.nome:l.cidade} · ${l.dmc} · ${l.data}</div>
+        <div class="ltype">${escHtml(l.tipo || '(tipo não definido ainda)')}</div>
+        <div class="lmeta">${escHtml(c?c.nome:l.cidade)} · ${escHtml(l.dmc)} · ${escHtml(l.data)}</div>
       </div>
       ${incompleto ? '<span class="badge amber">Completar</span>' : '<span class="badge blue">Editar</span>'}
     </div>`;
@@ -7162,14 +7163,14 @@ function abrirComplementacao(leakId) {
 
   document.getElementById('id-preview').textContent = l.id;
   const selCid = document.getElementById('reg-cidade');
-  selCid.innerHTML = `<option value="${l.cidade}">${S.cidades.find(c=>c.id===l.cidade)?.nome||l.cidade}</option>`;
+  selCid.innerHTML = `<option value="${escHtml(l.cidade)}">${escHtml(S.cidades.find(c=>c.id===l.cidade)?.nome||l.cidade)}</option>`;
   const selEq = document.getElementById('reg-equipe');
   const eq = S.equipes.find(e=>e.id===l.equipe);
-  selEq.innerHTML = `<option value="${l.equipe}">${eq?eq.nome:l.equipe}</option>`;
+  selEq.innerHTML = `<option value="${escHtml(l.equipe)}">${escHtml(eq?eq.nome:l.equipe)}</option>`;
 
   const c = S.cidades.find(c=>c.id===l.cidade);
   const selDmc = document.getElementById('reg-dmc');
-  selDmc.innerHTML = (c?.dmcs||[]).map(d => `<option value="${d.nome}" ${d.nome===l.dmc?'selected':''}>${d.nome}</option>`).join('');
+  selDmc.innerHTML = (c?.dmcs||[]).map(d => `<option value="${escHtml(d.nome)}" ${d.nome===l.dmc?'selected':''}>${escHtml(d.nome)}</option>`).join('');
 
   popularSelectTipos();
   popularSelectServicos();
@@ -7186,7 +7187,7 @@ function abrirComplementacao(leakId) {
   S.sevAtual = l.severidade;
 
   document.querySelectorAll('#pavimento-group .toggle-btn').forEach(b=>b.classList.remove('active'));
-  const pavBtn = l.pavimento ? document.querySelector(`#pavimento-group .toggle-btn[data-val="${l.pavimento}"]`) : null;
+  const pavBtn = (l.pavimento && /^[\w-]+$/.test(l.pavimento)) ? document.querySelector(`#pavimento-group .toggle-btn[data-val="${l.pavimento}"]`) : null;
   if (pavBtn) pavBtn.classList.add('active');
   S.pavimentoAtual = l.pavimento || null;
 
@@ -7219,7 +7220,7 @@ function abrirComplementacao(leakId) {
   const selGeofone = document.getElementById('reg-geofone');
   const geofoneStatus = document.getElementById('reg-geofone-status');
   selGeofone.innerHTML = '<option value="">Não informado</option>' +
-    S.geofones.map(g => `<option value="${g.id}">${g.nome}</option>`).join('');
+    S.geofones.map(g => `<option value="${g.id}">${escHtml(g.nome)}</option>`).join('');
   if (l.geofone) {
     selGeofone.value = l.geofone;
     geofoneStatus.textContent = '';
@@ -7247,8 +7248,15 @@ function voltarParaListaRegistro() {
 
 async function cancelarPontoAtual() {
   if (!S._pontoEmEdicao) return;
-  if (!confirm('Cancelar o ponto ' + S._pontoEmEdicao.id + '? Esta ação remove o registro definitivamente.')) return;
-  await window.FB.setDoc(window.FB.doc(window.FB.db,'leaks',S._pontoEmEdicao.id), { cancelado:true }, { merge:true });
+  if (!confirm('Cancelar o ponto ' + S._pontoEmEdicao.id + '? Ele sai do mapa e das listas (fica guardado no banco como cancelado, com seu nome e a hora).')) return;
+  await window.FB.setDoc(window.FB.doc(window.FB.db,'leaks',S._pontoEmEdicao.id), {
+    cancelado: true,
+    // 2026-12-08: registra quem cancelou e quando (antes não ficava nada — não dava para
+    // saber depois qual ponto tinha sido cancelado num dia nem por quem).
+    canceladoEm: window.FB.serverTimestamp(),
+    canceladoPor: S.user?.uid || '',
+    canceladoPorNome: S.userDoc?.nome || S.user?.displayName || S.user?.email || ''
+  }, { merge:true });
   toast('Ponto cancelado');
   voltarParaListaRegistro();
 }
@@ -7901,6 +7909,24 @@ function iniciarFilaOffline() {
 // do maior VAZnnn já conhecido dessa cidade na lista carregada, e (2) antes de devolver o
 // ID, confere no Firestore se já existe um documento com ele (inclusive cancelados, que
 // não aparecem na lista) e pula para o próximo número livre.
+// 2026-12-08 (auditoria, item 2): o número do ponto e as fotos vão dentro de botões e
+// atributos (onclick="...('ID')", src="URL"), onde só escapar o texto não basta. Por isso
+// o ponto que chega do banco passa por aqui: número fora do padrão PREFIXO-EQUIPE-VAZnnn é
+// ignorado (conferido em 08/12: os 301 pontos do SEPES seguem o padrão), foto só do Storage
+// do próprio app e severidade só alta/media/baixa.
+const ID_VAZAMENTO_OK = /^[A-Z0-9]+-[A-Z0-9]+-VAZ[0-9]+$/;
+const URL_FOTO_OK = /^https:\/\/firebasestorage\.googleapis\.com\//;
+function leakDoBanco(d) {
+  if (!ID_VAZAMENTO_OK.test(d.id)) { console.warn('Ponto ignorado (número fora do padrão):', d.id); return null; }
+  const l = d.data();
+  l.id = d.id;
+  if (!['alta', 'media', 'baixa'].includes(l.severidade)) l.severidade = 'media';
+  if (l.fotosUrls != null) l.fotosUrls = Array.isArray(l.fotosUrls) ? l.fotosUrls.filter(u => typeof u === 'string' && URL_FOTO_OK.test(u)) : [];
+  return l;
+}
+// Campanhas e camadas: o código do documento também vai em onclick="...('id')".
+const ID_DOC_OK = /^[A-Za-z0-9_-]+$/;
+
 function maiorSeqConhecida(cidadeId) {
   let maior = 0;
   for (const l of (S.leaks || [])) {
@@ -8011,13 +8037,13 @@ function popularSelectTiposEm(elementId) {
   const sel = document.getElementById(elementId);
   if (!sel) return;
   sel.innerHTML = '<option value="">Selecione o tipo...</option>' +
-    S.tiposVazamento.map(t => `<option value="${t.id}">${t.nome}</option>`).join('');
+    S.tiposVazamento.map(t => `<option value="${t.id}">${escHtml(t.nome)}</option>`).join('');
 }
 function popularSelectServicosEm(elementId) {
   const sel = document.getElementById(elementId);
   if (!sel) return;
   sel.innerHTML = '<option value="">Selecione o serviço...</option>' +
-    S.servicos.map(s => `<option value="${s.id}">${s.codigo} - ${s.descricao}</option>`).join('');
+    S.servicos.map(s => `<option value="${s.id}">${escHtml(s.codigo)} - ${s.descricao}</option>`).join('');
 }
 
 function openRegisterQuick() {
@@ -8441,19 +8467,19 @@ function construirItemLeakHTML(l) {
   const temFoto = l.fotosUrls && l.fotosUrls.length;
   const cfgL = S.camposLista || {};
   const codigoPrefixo = (cfgL.codigoAS && c?.codigoAS) ? c.codigoAS + ' ' : '';
-  const linhaRua = (cfgL.rua && l.rua) ? `<div class="lmeta" style="margin-top:2px">${l.rua}</div>` : '';
+  const linhaRua = (cfgL.rua && l.rua) ? `<div class="lmeta" style="margin-top:2px">${escHtml(l.rua)}</div>` : '';
   // Número da AS, se já preenchido, aparece direto na linha do tipo — sem precisar
   // abrir a janela do SCI só pra conferir.
-  const asInline = l.osNumero ? ` <span style="color:var(--green);font-weight:600;font-family:'Segoe UI',Arial,sans-serif">- AS ${l.osNumero}</span>${botaoCopiarAS(l.id)}` : '';
+  const asInline = l.osNumero ? ` <span style="color:var(--green);font-weight:600;font-family:'Segoe UI',Arial,sans-serif">- AS ${escHtml(l.osNumero)}</span>${botaoCopiarAS(l.id)}` : '';
   return `<div class="leak-item" onclick="abrirDetalhesLeak('${l.id}')">
       ${temFoto
         ? `<img src="${l.fotosUrls[0]}" alt="" style="width:42px;height:42px;border-radius:8px;object-fit:cover;flex-shrink:0" loading="lazy" onerror="this.style.display='none'">`
         : `<div class="leak-dot ${l.severidade}"></div>`
       }
       <div class="leak-info">
-        <div class="lid">${l.id}${l.tipo?` <span style="color:var(--text);font-weight:600;font-family:'Segoe UI',Arial,sans-serif">- ${l.tipo}</span>`:` <span style="color:var(--text2);font-weight:400;font-family:'Segoe UI',Arial,sans-serif">(aguardando complementação)</span>`}${asInline}</div>
-        <div class="lmeta">${codigoPrefixo}${c?c.nome:l.cidade} · ${l.dmc} · ${l.data}</div>
-        ${(l.tipo||l.desc)?`<div class="lmeta" style="margin-top:2px">${gerarParecerAutomatico(l)}</div>`:''}
+        <div class="lid">${l.id}${l.tipo?` <span style="color:var(--text);font-weight:600;font-family:'Segoe UI',Arial,sans-serif">- ${escHtml(l.tipo)}</span>`:` <span style="color:var(--text2);font-weight:400;font-family:'Segoe UI',Arial,sans-serif">(aguardando complementação)</span>`}${asInline}</div>
+        <div class="lmeta">${codigoPrefixo}${escHtml(c?c.nome:l.cidade)} · ${escHtml(l.dmc)} · ${escHtml(l.data)}</div>
+        ${(l.tipo||l.desc)?`<div class="lmeta" style="margin-top:2px">${escHtml(gerarParecerAutomatico(l))}</div>`:''}
         ${linhaRua}
       </div>
       ${l.pendenteComplementacao ? '<span class="badge amber">Pendente</span>' : `<span class="badge ${l.severidade}">${l.severidade}</span>`}
@@ -8781,7 +8807,7 @@ function renderAcoesDetalhesLeak(l) {
   const elAS = document.getElementById('leak-detalhes-as');
   if (elAS) {
     elAS.innerHTML = num
-      ? `<span style="font-size:12px;font-weight:600;color:var(--green)">AS ${num}</span>${botaoCopiarAS(l.id)}`
+      ? `<span style="font-size:12px;font-weight:600;color:var(--green)">AS ${escHtml(num)}</span>${botaoCopiarAS(l.id)}`
       : `<span style="font-size:11.5px;color:var(--text3)">Sem AS · </span><a href="#" onclick="event.preventDefault();closeModal('modal-leak-detalhes');abrirModalOS('${l.id}')" style="font-size:11.5px;color:var(--blue)">informar</a>`;
   }
   const el = document.getElementById('leak-detalhes-acoes');
@@ -8900,7 +8926,7 @@ function processarProximoVinculoDMC() {
   }
 
   const sel = document.getElementById('vincular-dmc-select');
-  sel.innerHTML = '<option value="">Selecione...</option>' + candidatos.map(d => `<option value="${d.nome}">${d.nome}</option>`).join('');
+  sel.innerHTML = '<option value="">Selecione...</option>' + candidatos.map(d => `<option value="${escHtml(d.nome)}">${escHtml(d.nome)}</option>`).join('');
 
   openModal('modal-vincular-dmc');
 }
@@ -9092,7 +9118,7 @@ function abrirPerguntaCidadeCamada(geojson, tipo, nome) {
   const centro = centroideAproximado(geojson);
   const sugerida = centro ? cidadeMaisProxima(centro.lat, centro.lng) : null;
   sel.innerHTML = '<option value="">Selecione a cidade...</option>' +
-    S.cidades.map(c => `<option value="${c.id}" ${sugerida && sugerida.id===c.id ? 'selected':''}>${c.nome}${sugerida && sugerida.id===c.id ? ' (sugerido pela localização)':''}</option>`).join('');
+    S.cidades.map(c => `<option value="${c.id}" ${sugerida && sugerida.id===c.id ? 'selected':''}>${escHtml(c.nome)}${sugerida && sugerida.id===c.id ? ' (sugerido pela localização)':''}</option>`).join('');
   document.getElementById('camada-cidade-nome').textContent = nome;
   openModal('modal-camada-cidade');
 }
@@ -9475,8 +9501,8 @@ async function carregarGeometriaCamada(tipo, camadaId) {
               // arquivo que foi associado à cidade errada (ex.: rede de Braço do Norte
               // aparecendo dentro de Criciúma), sem precisar ir procurar na Gestão.
               const cidadeVinculada = S.cidades.find(c => c.id === item.cidade);
-              const cidadeTxt = cidadeVinculada ? `<br><small style="color:#888">Cidade: ${cidadeVinculada.nome}</small>` : '';
-              let popupTxt = (lbl || diamTxt || cidadeTxt) ? ('<b>'+(lbl||item.nome)+'</b>'+diamTxt+cidadeTxt) : null;
+              const cidadeTxt = cidadeVinculada ? `<br><small style="color:#888">Cidade: ${escHtml(cidadeVinculada.nome)}</small>` : '';
+              let popupTxt = (lbl || diamTxt || cidadeTxt) ? ('<b>'+escHtml(lbl||item.nome)+'</b>'+diamTxt+cidadeTxt) : null;
               // Rede com diâmetro identificado: título limpo "Rede DN 75 mm" (sem repetir o
               // nome do trecho/arquivo, que muitas vezes vinha com número de sequência) +
               // comprimento do trecho + município e data da rede.
@@ -9691,7 +9717,7 @@ function popupTrechoRede(ft, item) {
   }
   const lbl = p.name||p.Nome||p.nome||item.nome;
   const cidadeTxt = cidadeVinculada ? `<br><small style="color:#888">Cidade: ${cidadeVinculada.nome}</small>` : '';
-  return '<b>' + (lbl || item.nome || 'Rede') + '</b>' + cidadeTxt;
+  return '<b>' + escHtml(lbl || item.nome || 'Rede') + '</b>' + cidadeTxt;
 }
 function criarLayerRede(item, geojson, mapa) {
   const corPadrao = LAYER_STYLE.redes;
@@ -10156,7 +10182,7 @@ function renderDMCPanel() {
     const idx = allLayers.indexOf(item);
     const c = S.cidades.find(c => c.id === item.cidade);
     const avisoValidacao = !item.validada
-      ? '<div style="font-size:9.5px;color:var(--amber);font-weight:600;margin-top:2px"><i class="ti ti-alert-triangle" style="font-size:10px"></i> Pendente de validação' + (item.criadoPorNome?(' · '+item.criadoPorNome):'') + '</div>'
+      ? '<div style="font-size:9.5px;color:var(--amber);font-weight:600;margin-top:2px"><i class="ti ti-alert-triangle" style="font-size:10px"></i> Pendente de validação' + (item.criadoPorNome?(' · '+escHtml(item.criadoPorNome)):'') + '</div>'
       : '';
     // Indicador PERSISTENTE (ao contrário do toast, que passa rápido) — fica visível até a
     // próxima tentativa de carregar essa camada dar certo. Existe porque relatos de falha
@@ -10174,8 +10200,8 @@ function renderDMCPanel() {
       '<div style="width:10px;height:10px;border-radius:3px;background:#185FA5;flex-shrink:0"></div>' +
       '<div style="flex:1;min-width:0">' +
         (ehSuperior
-          ? '<input type="text" value="' + item.nome.replace(/"/g,'&quot;') + '" onchange="editarNomeCamada(\'dmc\',' + idx + ',this.value)" style="width:100%;padding:3px 5px;font-size:12px;font-weight:500;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--text)" onfocus="this.style.borderColor=\'var(--border)\';this.style.background=\'var(--bg)\'" onblur="this.style.borderColor=\'transparent\';this.style.background=\'transparent\'">'
-          : '<div style="font-size:12px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + item.nome + '</div>') +
+          ? '<input type="text" value="' + escHtml(item.nome) + '" onchange="editarNomeCamada(\'dmc\',' + idx + ',this.value)" style="width:100%;padding:3px 5px;font-size:12px;font-weight:500;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--text)" onfocus="this.style.borderColor=\'var(--border)\';this.style.background=\'var(--bg)\'" onblur="this.style.borderColor=\'transparent\';this.style.background=\'transparent\'">'
+          : '<div style="font-size:12px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escHtml(item.nome) + '</div>') +
         (c ? '<div style="font-size:10.5px;color:var(--text2)">' + c.nome + '</div>' : '') +
         avisoValidacao + avisoErro +
       '</div>' +
@@ -10228,7 +10254,7 @@ function renderRedesPanel() {
   el.innerHTML = layers.map(item => {
     const idx = allLayers.indexOf(item);
     const avisoValidacao = !item.validada
-      ? '<div style="font-size:9.5px;color:var(--amber);font-weight:600;margin-top:2px"><i class="ti ti-alert-triangle" style="font-size:10px"></i> Pendente de validação' + (item.criadoPorNome?(' · '+item.criadoPorNome):'') + '</div>'
+      ? '<div style="font-size:9.5px;color:var(--amber);font-weight:600;margin-top:2px"><i class="ti ti-alert-triangle" style="font-size:10px"></i> Pendente de validação' + (item.criadoPorNome?(' · '+escHtml(item.criadoPorNome)):'') + '</div>'
       : '';
     const avisoErro = item.visible && item._erroCarregamento
       ? '<div style="font-size:9.5px;color:var(--red);font-weight:600;margin-top:2px"><i class="ti ti-alert-circle" style="font-size:10px"></i> Falhou ao carregar: ' + item._erroCarregamento +
@@ -12530,7 +12556,7 @@ function renderManage() {
   const selFiltro = document.getElementById('manage-filtro-cidade');
   if (selFiltro && selFiltro.options.length <= 1) {
     selFiltro.innerHTML = '<option value="">Todos os municípios</option>' +
-      [...S.cidades].sort((a,b)=>a.nome.localeCompare(b.nome)).map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
+      [...S.cidades].sort((a,b)=>a.nome.localeCompare(b.nome)).map(c => `<option value="${c.id}">${escHtml(c.nome)}</option>`).join('');
   }
   if (selFiltro && S._manageFiltroCidade !== undefined) selFiltro.value = S._manageFiltroCidade || '';
 
@@ -12609,12 +12635,12 @@ function renderManage() {
         const cid=S.cidades.find(c=>c.id===l.cidade);
         return `<tr>
           <td><span class="id-mono">${l.id}</span></td>
-          <td>${cid?cid.nome:l.cidade}</td>
-          <td>${l.dmc}</td>
-          <td>${l.tipo}</td>
+          <td>${escHtml(cid?cid.nome:l.cidade)}</td>
+          <td>${escHtml(l.dmc)}</td>
+          <td>${escHtml(l.tipo)}</td>
           <td><span class="badge ${l.severidade}">${l.severidade}</span></td>
-          <td>${eq?eq.codigo:l.equipe}</td>
-          <td style="white-space:nowrap">${l.data}</td>
+          <td>${escHtml(eq?eq.codigo:l.equipe)}</td>
+          <td style="white-space:nowrap">${escHtml(l.data)}</td>
           <td>
             <button onclick="abrirModalOS('${l.id}')" title="${l.osAberta?'AS aberta — clique para ver/editar':'Marcar AS como aberta'}"
               style="background:none;border:1px solid ${l.osAberta?'var(--green)':'var(--border)'};border-radius:var(--radius);padding:4px 8px;cursor:pointer;color:${l.osAberta?'var(--green)':'var(--text3)'};display:flex;align-items:center;gap:4px;white-space:nowrap">
@@ -12771,7 +12797,7 @@ function renderLinhasDMC(c, cidadeId, camadaPorDMC) {
     return `
     <div class="card" style="padding:8px;background:var(--bg2)">
       <div style="display:flex;gap:6px;margin-bottom:5px;align-items:center">
-        <input type="text" value="${d.nome}" placeholder="Nome do DMC" onchange="editarCampoDMC('${cidadeId}',${i},'nome',this.value)"
+        <input type="text" value="${escHtml(d.nome)}" placeholder="Nome do DMC" onchange="editarCampoDMC('${cidadeId}',${i},'nome',this.value)"
           style="flex:1;padding:6px 9px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)">
         ${iconeVinculo}
         <button onclick="removerDMC('${cidadeId}',${i})" style="background:none;border:1px solid var(--border);border-radius:var(--radius);padding:5px 8px;cursor:pointer;color:var(--red);flex-shrink:0">
@@ -13059,7 +13085,7 @@ function dmcObjPorNome(cidadeId, nomeDMC) {
 function dmcTextoHover(nomeDMC, cidadeId) {
   const dmcObj = dmcObjPorNome(cidadeId, nomeDMC);
   const sigla = dmcObj && dmcObj.sigla ? dmcObj.sigla : '';
-  return '<b>' + nomeDMC + '</b>' + (sigla ? ' <span style="color:#888">(' + sigla + ')</span>' : '');
+  return '<b>' + escHtml(nomeDMC) + '</b>' + (sigla ? ' <span style="color:#888">(' + escHtml(sigla) + ')</span>' : '');
 }
 
 // Preferência de aparelho: o hover com nome/sigla do DMC já é sempre ativo nos mapas
@@ -13721,7 +13747,7 @@ function renderConfigEquipes() {
           <label style="font-size:10.5px">Geofone padrão</label>
           <select onchange="editarEquipeCampo(${i},'geofonePadrao',this.value)" style="width:100%;padding:6px 9px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)">
             <option value="">Sem geofone padrão</option>
-            ${S.geofones.map(g=>`<option value="${g.id}" ${e.geofonePadrao===g.id?'selected':''}>${g.nome}</option>`).join('')}
+            ${S.geofones.map(g=>`<option value="${g.id}" ${e.geofonePadrao===g.id?'selected':''}>${escHtml(g.nome)}</option>`).join('')}
           </select>
         </div>
         <div class="field" style="margin-bottom:8px">
@@ -14057,7 +14083,7 @@ function popularSelectDMCRelatorio() {
   if (!sel) return;
   const c = S.cidades.find(c => c.id === cid);
   sel.innerHTML = '<option value="">Todos os DMCs</option>' +
-    (c ? c.dmcs.map(d => `<option value="${d.nome}">${labelDMCGestao(d)}</option>`).join('') : '');
+    (c ? c.dmcs.map(d => `<option value="${escHtml(d.nome)}">${escHtml(labelDMCGestao(d))}</option>`).join('') : '');
 }
 
 // Mostra/esconde os campos de data personalizada conforme o período escolhido
@@ -14161,11 +14187,11 @@ function gerarRelatorioVazamentos() {
     const e=S.equipes.find(e=>e.id===l.equipe);
     return `<tr>
       <td><span class="id-mono">${l.id}</span></td>
-      <td>${c?c.nome:l.cidade}</td><td>${l.dmc}</td><td>${l.tipo}</td>
+      <td>${escHtml(c?c.nome:l.cidade)}</td><td>${escHtml(l.dmc)}</td><td>${escHtml(l.tipo)}</td>
       <td style="color:${cor};font-weight:600">${l.severidade.toUpperCase()}</td>
       <td>${e?e.codigo:'—'}</td>
       <td style="font-size:10px;font-family:monospace">${l.lat.toFixed(5)},${l.lng.toFixed(5)}</td>
-      <td style="white-space:nowrap">${l.data}</td>
+      <td style="white-space:nowrap">${escHtml(l.data)}</td>
     </tr>`;
   }).join('');
 
@@ -14185,21 +14211,21 @@ function gerarRelatorioVazamentos() {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">
       <div>
         <div class="report-section-title">Por regional</div>
-        <table class="data-table">${Object.entries(porRegional).map(([k,v])=>`<tr><td>${k}</td><td style="font-weight:600;text-align:right">${v}</td><td style="color:var(--text2);text-align:right">${Math.round(v/total*100)}%</td></tr>`).join('')}</table>
+        <table class="data-table">${Object.entries(porRegional).map(([k,v])=>`<tr><td>${escHtml(k)}</td><td style="font-weight:600;text-align:right">${v}</td><td style="color:var(--text2);text-align:right">${Math.round(v/total*100)}%</td></tr>`).join('')}</table>
       </div>
       <div>
         <div class="report-section-title">Por cidade</div>
-        <table class="data-table">${Object.entries(porCidade).map(([k,v])=>`<tr><td>${k}</td><td style="font-weight:600;text-align:right">${v}</td><td style="color:var(--text2);text-align:right">${Math.round(v/total*100)}%</td></tr>`).join('')}</table>
+        <table class="data-table">${Object.entries(porCidade).map(([k,v])=>`<tr><td>${escHtml(k)}</td><td style="font-weight:600;text-align:right">${v}</td><td style="color:var(--text2);text-align:right">${Math.round(v/total*100)}%</td></tr>`).join('')}</table>
       </div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">
       <div>
         <div class="report-section-title">Por tipo</div>
-        <table class="data-table">${Object.entries(porTipo).map(([k,v])=>`<tr><td>${k}</td><td style="font-weight:600;text-align:right">${v}</td><td style="color:var(--text2);text-align:right">${Math.round(v/total*100)}%</td></tr>`).join('')}</table>
+        <table class="data-table">${Object.entries(porTipo).map(([k,v])=>`<tr><td>${escHtml(k)}</td><td style="font-weight:600;text-align:right">${v}</td><td style="color:var(--text2);text-align:right">${Math.round(v/total*100)}%</td></tr>`).join('')}</table>
       </div>
       <div>
         <div class="report-section-title">Por equipe</div>
-        <table class="data-table">${Object.entries(porEquipe).map(([k,v])=>`<tr><td>${k}</td><td style="font-weight:600;text-align:right">${v}</td></tr>`).join('')}</table>
+        <table class="data-table">${Object.entries(porEquipe).map(([k,v])=>`<tr><td>${escHtml(k)}</td><td style="font-weight:600;text-align:right">${v}</td></tr>`).join('')}</table>
       </div>
     </div>
     <div class="report-section-title">Todos os pontos</div>
@@ -14271,8 +14297,8 @@ function gerarRelatorioCampanhas() {
 
   const tableRows = linhas.map(({c, inicioMs, duracaoMs, distanciaM, qtdVazamentos}) => `
     <tr>
-      <td>${c.nome}</td>
-      <td>${c.usuarioNome||'—'}</td>
+      <td>${escHtml(c.nome)}</td>
+      <td>${escHtml(c.usuarioNome||'—')}</td>
       <td>${inicioMs ? new Date(inicioMs).toLocaleDateString('pt-BR') : '—'}</td>
       <td>${formatarDuracaoMs(duracaoMs)}</td>
       <td>${formatarDistanciaM(distanciaM)}</td>
@@ -14348,8 +14374,8 @@ function gerarRelatorioCampanhaPorDMC() {
 
   const tableRows = linhas.map(({g, c, qtd, duracaoMediaMs, distanciaTotalM, ultimaMs, extensaoRedeM, coberturaPct}) => `
     <tr>
-      <td>${g.nome}</td>
-      <td>${c?c.nome:g.cidade}</td>
+      <td>${escHtml(g.nome)}</td>
+      <td>${escHtml(c?c.nome:g.cidade)}</td>
       <td style="text-align:center">${qtd}</td>
       <td style="text-align:center">${g.equipesUids.size}</td>
       <td>${formatarDuracaoMs(duracaoMediaMs)}</td>
@@ -14387,7 +14413,8 @@ function exportarCSV() {
     const e=S.equipes.find(e=>e.id===l.equipe);
     rows.push([l.id,c?c.nome:l.cidade,l.dmc,l.tipo,l.severidade,e?e.codigo:'—',l.lat,l.lng,l.diam||'',l.data,l.desc||'']);
   });
-  const csv=rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\r\n');
+  const csvCel=v=>{ let t=String(v); if (typeof v==='string' && /^[=+\-@\t\r]/.test(t)) t="'"+t; return `"${t.replace(/"/g,'""')}"`; };
+  const csv=rows.map(r=>r.map(csvCel).join(',')).join('\r\n');
   const blob=new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
   a.download=`geofon_${new Date().toISOString().slice(0,10)}.csv`; a.click();

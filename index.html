@@ -2389,6 +2389,8 @@ function normalizarDMC(d) {
     pontosPressao: (d.pontosPressao != null && d.pontosPressao !== '' && isFinite(Number(d.pontosPressao))) ? Number(d.pontosPressao) : null,
     volumeMedioMensal: (d.volumeMedioMensal != null && d.volumeMedioMensal !== '' && isFinite(Number(d.volumeMedioMensal))) ? Number(d.volumeMedioMensal) : null,
     vazaoMediaMensal: (d.vazaoMediaMensal != null && d.vazaoMediaMensal !== '' && isFinite(Number(d.vazaoMediaMensal))) ? Number(d.vazaoMediaMensal) : null,
+    // Endereço (link) da tela deste DMC no supervisório (2026-12-07): o "Sim" da tabela abre essa página
+    supervisorioLink: normalizarLinkSupervisorio(d.supervisorioLink),
     // Registro de segurança (2026-11-24): quem fez a última alteração da CURVA deste DMC
     // { em: ms, uid, nome, email, acao: 'editada'|'criada'|'renomeada'|'juntada' }.
     // Mostrado só no pop-up Editar da Gestão.
@@ -11607,6 +11609,13 @@ function kmlCoords(el) {
 // Critério para indicar que um DMC precisa ser dividido (combinado em 2026-11-24).
 const LIMITE_DIVISAO_DMC = { extensaoM: 30000, ligacoes: 5000 };
 // Opções do campo Macromedidor (2026-11-24)
+// Aceita só endereço web (http/https); sem "http" na frente, acrescenta "https://".
+function normalizarLinkSupervisorio(v) {
+  let t = String(v || '').trim();
+  if (!t) return null;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) t = 'https://' + t.replace(/^\/+/, '');
+  try { const u = new URL(t); return (u.protocol === 'http:' || u.protocol === 'https:') ? u.href : null; } catch (e) { return null; }
+}
 const MACROMEDIDOR_OPCOES = ['Em instalação', 'Não instalado', 'Ultrassônico', 'Eletromagnético', 'Mecânico'];
 // Ícone do sistema Gestão de Ativos - DIPEO (medidor + barras + água), redesenhado em SVG.
 // Aceso (cores do sistema) = macromedidor cadastrado lá; apagado (cinza) = não cadastrado.
@@ -11645,7 +11654,11 @@ function htmlSupervisorioDMC(d) {
     const fp = d.fpDisponivel
       ? '<span title="FP (fator de pesquisa) disponível" style="display:inline-block;margin-left:6px;padding:1px 5px;border-radius:8px;font-size:9.5px;font-weight:700;background:#2F9E44;color:#fff;box-shadow:0 0 6px rgba(47,158,68,.7)">FP</span>'
       : '<span title="FP (fator de pesquisa) ainda não disponível" style="display:inline-block;margin-left:6px;padding:0 4px;border-radius:8px;font-size:9.5px;font-weight:700;color:var(--text3);border:1px solid var(--border)">FP</span>';
-    return '<span style="white-space:nowrap">Sim' + fp + '</span>';
+    const link = normalizarLinkSupervisorio(d.supervisorioLink);
+    const sim = link
+      ? '<a href="' + escHtml(link) + '" target="_blank" rel="noopener noreferrer" title="Abrir este DMC no supervisório" style="color:var(--blue);font-weight:600;text-decoration:underline">Sim<i class="ti ti-external-link" style="font-size:11px;margin-left:2px"></i></a>'
+      : 'Sim';
+    return '<span style="white-space:nowrap">' + sim + fp + '</span>';
   }
   if (d.supervisorio === false) return 'Não';
   return '<span style="color:var(--text3)">—</span>';
@@ -12188,6 +12201,9 @@ function abrirEditarDMC(cidadeId, idx) {
       '<div class="field" id="edit-dmc-fp-wrap" style="flex:1;opacity:' + (d.supervisorio === true ? 1 : .4) + '"><label style="display:flex;align-items:center;justify-content:flex-start;gap:7px;cursor:pointer;padding:10px 0;font-size:12.5px;color:var(--text)">' +
         '<input id="edit-dmc-fp" type="checkbox" style="width:16px;height:16px;flex:none;margin:0"' + (d.fpDisponivel ? ' checked' : '') + (d.supervisorio === true ? '' : ' disabled') + '><span style="white-space:nowrap">FP (fator de pesquisa) disponível</span></label></div>' +
     '</div>' +
+    '<div class="field"><label>Link do supervisório <small style="color:var(--text3)">(endereço da página deste DMC — o "Sim" da tabela abre ele)</small></label>' +
+      '<div style="display:flex;gap:6px"><input id="edit-dmc-suplink" type="url" placeholder="https://..." value="' + escHtml(d.supervisorioLink || '') + '" style="' + inp + ';flex:1;min-width:0">' +
+      '<button type="button" class="btn sm" title="Abrir o link numa aba nova" onclick="const u=normalizarLinkSupervisorio(document.getElementById(\'edit-dmc-suplink\').value); if(u) window.open(u,\'_blank\',\'noopener\'); else toast(\'Digite um endereço válido (https://...)\')"><i class="ti ti-external-link"></i> Abrir</button></div></div>' +
     '<div style="display:flex;gap:10px">' +
       '<div class="field" style="flex:1"><label>Situação</label><select id="edit-dmc-situacao" style="' + inp + '"><option value="">—</option>' +
         (S.situacoesDMC || []).map(s => '<option value="' + escHtml(s) + '"' + (d.situacao === s ? ' selected' : '') + '>' + escHtml(s) + '</option>').join('') + '</select></div>' +
@@ -12281,6 +12297,9 @@ async function salvarEditarDMC() {
   const supTxt = document.getElementById('edit-dmc-sup').value;
   const supervisorio = supTxt === 'sim' ? true : supTxt === 'nao' ? false : null;
   const fpDisponivel = supervisorio === true && document.getElementById('edit-dmc-fp').checked;
+  const linkTxt = (document.getElementById('edit-dmc-suplink')?.value || '').trim();
+  const supervisorioLink = normalizarLinkSupervisorio(linkTxt);
+  if (linkTxt && !supervisorioLink) { toast('O link do supervisório não é um endereço válido (https://...)'); return; }
   const macroCadastroAtivos = macroPermiteCadastroAtivos(macromedidor) && document.getElementById('edit-dmc-ativos').checked;
   const btn = document.getElementById('edit-dmc-salvar');
   if (btn) { btn.disabled = true; btn.textContent = 'Salvando...'; }
@@ -12298,6 +12317,7 @@ async function salvarEditarDMC() {
     d.sigla = sigla; d.situacao = situacao; d.ligacoes = ligacoes;
     d.codigoGis = codigoGis; d.macromedidor = macromedidor; d.supervisorio = supervisorio; d.fpDisponivel = fpDisponivel; d.macroCadastroAtivos = macroCadastroAtivos;
     d.pontosPressao = pontosPressao; d.volumeMedioMensal = volumeMedioMensal; d.vazaoMediaMensal = vazaoMediaMensal;
+    d.supervisorioLink = supervisorioLink;
     if (mudouCor) d.corPersonalizada = e.cor ? normalizarCorEntrada(e.cor) : null;
     await salvarCidadeFirestore(c);
     if (mudouSituacao || mudouCor) redesenharCamadasComCorAtualizada();
@@ -12349,7 +12369,7 @@ function exportarDMCsTabelaXLSX() {
     return true;
   }).sort((a, b) => textoBusca(a.c.nome).localeCompare(textoBusca(b.c.nome)) || textoBusca(a.d.nome).localeCompare(textoBusca(b.d.nome)));
   if (!linhas.length) { toast('Nada para exportar com esses filtros'); return; }
-  const dados = [['Município', 'Sigla município', 'Regional', 'Tipo', 'DMC (nome)', 'Sigla DMC', 'Cód. GIS', 'Situação', 'Macromedidor', 'Na Gestão de Ativos', 'Supervisório', 'FP disponível', 'Ligações', 'Pontos de pressão', 'Volume médio mensal (m³)', 'Vazão média (m³/h)', 'Extensão de rede (km)', 'Extensão aproximada?', 'Contorno KML', 'Vazamentos', 'Divisão', 'Motivo']];
+  const dados = [['Município', 'Sigla município', 'Regional', 'Tipo', 'DMC (nome)', 'Sigla DMC', 'Cód. GIS', 'Situação', 'Macromedidor', 'Na Gestão de Ativos', 'Supervisório', 'FP disponível', 'Link do supervisório', 'Ligações', 'Pontos de pressão', 'Volume médio mensal (m³)', 'Vazão média (m³/h)', 'Extensão de rede (km)', 'Extensão aproximada?', 'Contorno KML', 'Vazamentos', 'Divisão', 'Motivo']];
   linhas.forEach(l => dados.push([
     l.c.nome, l.c.prefixo, l.c.regional || '', ehAreaGeofonamento(l.d) ? 'Área de geofonamento' : 'DMC', l.d.nome, l.d.sigla || '',
     l.d.codigoGis ? (/^[1-9]\d{0,14}$/.test(String(l.d.codigoGis)) ? Number(l.d.codigoGis) : String(l.d.codigoGis)) : '',
@@ -12357,13 +12377,15 @@ function exportarDMCsTabelaXLSX() {
     macroPermiteCadastroAtivos(l.d.macromedidor) ? (l.d.macroCadastroAtivos ? 'Sim' : 'Não') : '',
     l.d.supervisorio === true ? 'Sim' : l.d.supervisorio === false ? 'Não' : '',
     l.d.supervisorio === true ? (l.d.fpDisponivel ? 'Sim' : 'Não') : '',
+    l.d.supervisorioLink || '',
+    l.d.ligacoes != null ? Number(l.d.ligacoes) : '',
     l.d.pontosPressao ?? '', l.d.volumeMedioMensal ?? '', l.d.vazaoMediaMensal ?? '',
-    l.d.ligacoes != null ? Number(l.d.ligacoes) : '', l.ext != null ? Math.round(l.ext / 10) / 100 : '', l.ext != null ? (l.extAprox ? 'Sim' : 'Não') : '',
+    l.ext != null ? Math.round(l.ext / 10) / 100 : '', l.ext != null ? (l.extAprox ? 'Sim' : 'Não') : '',
     l.contorno ? 'Sim' : l.contorno === null ? 'Não' : '', l.vaz,
     l.div.nivel === 'dividir' ? 'Dividir' : l.div.nivel === 'verificar' ? 'Verificar' : '', l.div.motivos.join('; ')
   ]));
   const ws = XLSX.utils.aoa_to_sheet(dados);
-  ws['!cols'] = [18, 8, 12, 20, 26, 22, 10, 14, 16, 11, 12, 10, 9, 10, 12, 11, 9, 11, 10, 9, 9, 9, 50].map(w => ({ wch: w }));
+  ws['!cols'] = [18, 8, 12, 20, 26, 22, 10, 14, 16, 11, 12, 10, 40, 9, 10, 12, 11, 9, 11, 10, 9, 9, 9, 50].map(w => ({ wch: w }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'DMCs');
   const hoje = new Date().toISOString().slice(0, 10);

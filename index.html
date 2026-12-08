@@ -2144,6 +2144,23 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
   </div>
 </div>
 
+<!-- Modal: ver o contorno (curva) de um DMC e baixar o KML (Gestão de DMCs, 2026-12-07) -->
+<div class="modal-overlay" id="modal-contorno-dmc">
+  <div class="modal" style="max-width:860px;width:94vw">
+    <div class="modal-header">
+      <h3><i class="ti ti-map-check" style="color:var(--green)"></i> <span id="contorno-dmc-titulo">Contorno do DMC</span></h3>
+      <button class="modal-close" onclick="fecharContornoDMC()"><i class="ti ti-x"></i></button>
+    </div>
+    <div id="contorno-dmc-info" style="font-size:12px;color:var(--text2);margin-bottom:8px"></div>
+    <div id="mapa-contorno-dmc" style="height:min(62vh,520px);border:1px solid var(--border);border-radius:var(--radius)"></div>
+    <div style="display:flex;gap:8px;margin-top:10px;justify-content:flex-end;flex-wrap:wrap">
+      <span style="font-size:11px;color:var(--text3);margin-right:auto;align-self:center"><span style="display:inline-block;width:18px;border-top:2px dashed #8A8F98;vertical-align:middle"></span> outros DMCs do município</span>
+      <button class="btn" onclick="fecharContornoDMC()">Fechar</button>
+      <button class="btn primary" id="contorno-dmc-btn-kml" onclick="baixarKMLContornoAberto()"><i class="ti ti-download"></i> Baixar KML</button>
+    </div>
+  </div>
+</div>
+
 <!-- Modal: município já tem rede — substituir ou adicionar arquivo extra -->
 <div class="modal-overlay" id="modal-rede-substituir">
   <div class="modal" style="max-width:440px">
@@ -11889,7 +11906,7 @@ function renderDMCsTabela() {
         : (l.extAprox ? '<span title="Aproximada — extensão percorrida em campanhas; a real precisa do contorno e da rede">~' + formatarExtensao(l.ext) + '</span>' : formatarExtensao(l.ext));
       const infoKml = l.contorno ? infoUploadCamada(l.contorno) : '';
       const contorno = l.contorno === undefined ? '<span style="color:var(--text3)">…</span>'
-        : l.contorno ? '<span title="Contorno vinculado' + (infoKml ? ' — atualizado ' + escHtml(infoKml) : '') + '" style="white-space:nowrap"><i class="ti ti-map-check" style="color:var(--green)"></i> ' + escHtml(dataCurtaCamada(l.contorno) || 'Sim') + '</span>'
+        : l.contorno ? '<span onclick="abrirContornoDMC(\'' + l.c.id + '\',' + l.idx + ')" title="Ver a curva no mapa e baixar o KML' + (infoKml ? ' — atualizado ' + escHtml(infoKml) : '') + '" style="white-space:nowrap;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px"><i class="ti ti-map-check" style="color:var(--green)"></i> ' + escHtml(dataCurtaCamada(l.contorno) || 'Sim') + '</span>'
         : '<span title="Nenhum KML com o nome deste DMC" style="color:var(--amber);white-space:nowrap"><i class="ti ti-map-pin-question"></i> Não</span>';
       const divisao = l.div.nivel === 'dividir'
         ? '<span class="badge alta" title="' + escHtml(l.div.motivos.join(' · ')) + '"><i class="ti ti-cut"></i> Dividir</span>'
@@ -12141,11 +12158,13 @@ function gerarKMLDMC(c, d, itens) {
 }
 async function baixarKMLDoDMCEditando() {
   const e = S._editDMC; if (!e) return;
-  const c = S.cidades.find(x => x.id === e.cidadeId);
-  const idx = _idxDMCEditando();
+  return baixarKMLDoDMC(e.cidadeId, _idxDMCEditando(), 'edit-dmc-btn-kml');
+}
+async function baixarKMLDoDMC(cidadeId, idx, btnId) {
+  const c = S.cidades.find(x => x.id === cidadeId);
   const d = c && c.dmcs[idx];
   if (!d) return;
-  const btn = document.getElementById('edit-dmc-btn-kml');
+  const btn = document.getElementById(btnId);
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="ti ti-loader-2"></i> Preparando...'; }
   try {
     const grupos = await feicoesDoDMC(c.id, d);
@@ -12166,6 +12185,62 @@ async function baixarKMLDoDMCEditando() {
   } finally {
     if (btn) { btn.disabled = false; btn.innerHTML = '<i class="ti ti-download"></i> Baixar KML'; }
   }
+}
+
+// ---------------- Ver o contorno de UM DMC no mapa (clique no "Contorno" da tabela, 2026-12-07) ----------------
+let _mapaContornoDMC = null, _grupoContornoDMC = null;
+S._contornoAberto = null;
+async function abrirContornoDMC(cidadeId, idx) {
+  const c = S.cidades.find(x => x.id === cidadeId);
+  const d = c && c.dmcs[idx];
+  if (!d) return;
+  S._contornoAberto = { cidadeId, idx };
+  document.getElementById('contorno-dmc-titulo').textContent = d.nome + ' — ' + c.nome;
+  const info = document.getElementById('contorno-dmc-info');
+  info.textContent = 'Carregando a curva...';
+  openModal('modal-contorno-dmc');
+  await new Promise(r => setTimeout(r, 150)); // o Leaflet precisa do modal já visível
+  if (!_mapaContornoDMC) {
+    _mapaContornoDMC = L.map('mapa-contorno-dmc', { zoomControl: true }).setView([-28.6775, -49.368], 10);
+    addBaseLayerControl(_mapaContornoDMC);
+    _grupoContornoDMC = L.featureGroup().addTo(_mapaContornoDMC);
+  } else {
+    _mapaContornoDMC.invalidateSize();
+  }
+  _grupoContornoDMC.clearLayers();
+  let itens = [];
+  try {
+    const grupos = await feicoesDoDMC(c.id, d);
+    itens = grupos.flatMap(g => g.idxs.map(k => ({ item: g.item, ft: g.item._geojson.features[k] }))).filter(x => x.ft && x.ft.geometry);
+  } catch (err) { console.error(err); }
+  if (!S._contornoAberto || S._contornoAberto.cidadeId !== cidadeId || S._contornoAberto.idx !== idx) return; // fechou/trocou no meio
+  if (!itens.length) { info.textContent = 'Não achei a curva deste DMC nos arquivos de contorno do município.'; return; }
+  // Os outros DMCs do município, em cinza tracejado, só como referência
+  const dele = new Set(itens.map(x => x.ft));
+  (S.leafletLayers.dmc || []).filter(i => i.cidade === c.id && !i.removida && i._geojson).forEach(item => {
+    (item._geojson.features || []).forEach(ft => {
+      if (dele.has(ft) || !ft.geometry || !/Polygon/.test(ft.geometry.type)) return;
+      L.geoJSON(ft, { interactive: true, style: { color: '#8A8F98', weight: 1.5, dashArray: '6 4', fillColor: '#8A8F98', fillOpacity: 0.04 } })
+        .bindTooltip(escHtml(nomeFeatureDMC(ft.properties) || ''), { sticky: true }).addTo(_grupoContornoDMC);
+    });
+  });
+  const cor = d.corPersonalizada || (d.situacao && S.coresPorSituacaoDMC[d.situacao]) ||
+    (ehAreaGeofonamento(d) ? COR_PADRAO_AREA_GEOFON : null) || resolverCorFeature(itens[0].ft, 'dmc', itens[0].item) || LAYER_STYLE.dmc.color;
+  const doDMC = L.featureGroup().addTo(_grupoContornoDMC);
+  itens.forEach(({ ft }) => L.geoJSON(ft, { style: { color: cor, weight: 3, fillColor: cor, fillOpacity: 0.15, dashArray: ehAreaGeofonamento(d) ? '8 6' : null } })
+    .bindTooltip(escHtml(d.nome), { sticky: true }).addTo(doDMC));
+  _mapaContornoDMC.fitBounds(doDMC.getBounds(), { padding: [25, 25], maxZoom: 17 });
+  let areaTxt = '';
+  try { const a = itens.reduce((s, x) => s + turf.area(x.ft), 0); areaTxt = (a >= 1e6 ? (a / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + ' km²' : Math.round(a / 1e4 * 10) / 10 + ' ha'); } catch (e) {}
+  const infoKml = infoUploadCamada(itens[0].item);
+  info.innerHTML = [d.sigla ? '<span style="font-family:monospace">' + escHtml(d.sigla) + '</span>' : '', d.situacao ? escHtml(d.situacao) : '',
+    areaTxt ? 'Área: <b>' + areaTxt + '</b>' : '', itens.length > 1 ? itens.length + ' polígonos' : '',
+    infoKml ? 'Curva atualizada em ' + escHtml(infoKml) : ''].filter(Boolean).join(' · ');
+}
+function fecharContornoDMC() { S._contornoAberto = null; closeModal('modal-contorno-dmc'); }
+function baixarKMLContornoAberto() {
+  const a = S._contornoAberto; if (!a) return;
+  baixarKMLDoDMC(a.cidadeId, a.idx, 'contorno-dmc-btn-kml');
 }
 
 // Pop-up de edição de um DMC (mesmas funções de gravação da visão por município).

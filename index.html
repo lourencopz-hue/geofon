@@ -2284,7 +2284,7 @@ import {
 import {
   getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   doc, getDoc, getDocFromServer, setDoc, collection, onSnapshot,
-  serverTimestamp, query, orderBy, arrayUnion, where, getDocs, writeBatch
+  serverTimestamp, query, orderBy, arrayUnion, where, getDocs, writeBatch, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import {
   getStorage, ref, uploadString, getDownloadURL, deleteObject
@@ -2346,7 +2346,7 @@ window.FB = {
   auth, db, provider, storage,
   signInWithPopup, signOut, onAuthStateChanged,
   doc, getDoc, getDocFromServer, setDoc: setDocComSetor, collection, onSnapshot, serverTimestamp, query, orderBy, arrayUnion,
-  where, getDocs, writeBatch,
+  where, getDocs, writeBatch, runTransaction,
   ref, uploadString, getDownloadURL, deleteObject,
   // Setor do usuário logado nesta sessão — definido em onAuthStateChanged, assim que o
   // documento /usuarios/{uid} é carregado. Usado pelo wrapper acima e pelos filtros de
@@ -4300,7 +4300,8 @@ function startGPS() {
   navigator.geolocation.watchPosition(
     p => {
       const primeiraLeitura = !S.pos;
-      S.pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy) };
+      S.pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy), ms: Date.now() };
+      S._gpsSemSinal = false;
       const txt = `${p.coords.latitude.toFixed(6)}, ${p.coords.longitude.toFixed(6)}`;
       setGPSText(txt, `±${S.pos.acc}m`);
       sugerirCidadePorGPS();
@@ -4313,15 +4314,21 @@ function startGPS() {
       // coordenada padrão como fallback temporário), recentraliza na posição real do usuário.
       if (primeiraLeitura) recentralizarMapasNaPrimeiraLeituraGPS();
     },
-    () => {
-      const primeiraLeitura = !S.pos;
-      S.pos = { lat: -28.6775, lng: -49.3680, acc: 5 };
-      setGPSText('-28.677500, -49.368000 (demo)', '±5m');
-      sugerirCidadePorGPS();
-      registrarPontoNaCampanha();
-      atualizarMinhaPosicaoPermanente();
-      if (S._modoLeaksField === 'proximos') addFieldMarkers();
-      if (primeiraLeitura) recentralizarMapasNaPrimeiraLeituraGPS();
+    err => {
+      // 2026-12-07 (auditoria, item 1.5): antes, qualquer falha (inclusive um "tempo
+      // esgotado" de 10 s, comum em campo) trocava a posição por uma coordenada fixa de
+      // demonstração no centro de Criciúma com "±5 m". Um ponto marcado nesse instante ia
+      // para Criciúma e a campanha ganhava um "salto" de vários km. Agora a posição NUNCA é
+      // inventada: fica a última leitura real (marcada como "sem sinal") ou nenhuma.
+      S._gpsSemSinal = true;
+      if (err && err.code === 1) {
+        setGPSText('GPS bloqueado — permita a localização para este site', '');
+      } else if (S.pos && S.pos.ms) {
+        const hora = new Date(S.pos.ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        setGPSText(`${S.pos.lat.toFixed(6)}, ${S.pos.lng.toFixed(6)} (sem sinal — última leitura às ${hora})`, `±${S.pos.acc}m`);
+      } else {
+        setGPSText('Procurando sinal de GPS...', '');
+      }
     },
     { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
   );
@@ -7509,14 +7516,28 @@ async function enviarFotosDoItem(item) {
 // enviados ficam gravados no item.
 async function processarItemFila(item) {
   const { db, doc, setDoc } = window.FB;
+  // Marca única deste envio (vai junto no documento): numa nova tentativa, permite saber se
+  // o ponto que já está no banco com este número é ESTE mesmo (resposta perdida na rede)
+  // ou outro ponto (número ocupado).
+  if (item.tipo === 'novo' && !item.envioOrigem) {
+    item.envioOrigem = item.localId || ('E' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+    await filaSalvarProgresso(item);
+  }
   if (item.tipo === 'novo' && !item.leakId) {
     item.leakId = await comTimeout(proximoIdSequencial(item.cidade, item.equipeCodigo), 25000, 'tempo esgotado ao gerar o ID');
     await filaSalvarProgresso(item);
   }
   await enviarFotosDoItem(item);
   if (item.tipo === 'novo') {
-    const leak = { ...item.dados, id: item.leakId, fotosUrls: (item.urlsEnviadas || []).slice(), criadoEm: window.FB.serverTimestamp() };
-    await comTimeout(setDoc(doc(db, 'leaks', item.leakId), leak), 25000, 'tempo esgotado ao gravar o ponto');
+    for (let tentativa = 0; ; tentativa++) {
+      const leak = { ...item.dados, id: item.leakId, envioOrigem: item.envioOrigem, fotosUrls: (item.urlsEnviadas || []).slice(), criadoEm: window.FB.serverTimestamp() };
+      const res = await comTimeout(gravarPontoNovoSemSobrescrever(item.leakId, leak, item.envioOrigem), 25000, 'tempo esgotado ao gravar o ponto');
+      if (res !== 'ocupado') break;
+      if (tentativa >= 3) throw new Error('não foi possível achar um número livre para o ponto');
+      console.warn('Número ' + item.leakId + ' já usado por outro ponto — pegando outro número');
+      item.leakId = await comTimeout(proximoIdSequencial(item.cidade, item.equipeCodigo), 25000, 'tempo esgotado ao gerar o ID');
+      await filaSalvarProgresso(item);
+    }
   } else if (item.tipo === 'complemento') {
     const upd = { ...item.atualizacao };
     if (item.urlsEnviadas && item.urlsEnviadas.length) upd.fotosUrls = window.FB.arrayUnion(...item.urlsEnviadas);
@@ -7889,27 +7910,56 @@ function maiorSeqConhecida(cidadeId) {
   }
   return maior;
 }
+// 2026-12-07 (auditoria, item 1.3): o número agora é reservado numa TRANSAÇÃO do Firestore.
+// Antes, dois celulares enviando ao mesmo tempo liam o mesmo contador e recebiam o mesmo
+// número (teste: 3 envios simultâneos → CIA-EQ1-VAZ021 duas vezes) e o segundo ponto
+// sobrescrevia o primeiro. Na transação, se outro aparelho mexer no contador entre a
+// leitura e a gravação, o Firestore refaz a conta com o valor novo — cada aparelho sai com
+// um número diferente. A transação sempre lê do servidor: sem rede, dá erro e o ponto
+// fica na fila do aparelho até conseguir um número confirmado (como antes).
+function montarIdVazamento(cidadeId, equipeCodigo, n) {
+  return `${cidadeId}-${equipeCodigo}-VAZ${String(n).padStart(3,'0')}`;
+}
 async function proximoIdSequencial(cidadeId, equipeCodigo) {
-  // getDocFromServer (e não getDoc): com o cache local ligado, getDoc sem rede devolveria
-  // o contador ANTIGO guardado no celular e geraria um ID que pode já existir — o mesmo
-  // tipo de sobrescrita do incidente de setembro. Sem rede, aqui dá erro de propósito e o
-  // ponto fica na fila do aparelho até conseguir um número confirmado pelo servidor.
-  const { db, doc, setDoc } = window.FB;
-  const getDoc = window.FB.getDocFromServer;
+  const { db, doc, runTransaction } = window.FB;
   const ref = doc(db, 'meta', 'sequencias');
-  const snap = await getDoc(ref);
-  const seq = snap.exists() ? (snap.data()[cidadeId] || 0) : 0;
-  let novoSeq = Math.max(seq, maiorSeqConhecida(cidadeId)) + 1;
-  let id = `${cidadeId}-${equipeCodigo}-VAZ${String(novoSeq).padStart(3,'0')}`;
-  for (let tentativas = 0; tentativas < 500; tentativas++) {
-    const existente = await getDoc(doc(db, 'leaks', id));
-    if (!existente.exists()) break;
-    novoSeq++;
-    id = `${cidadeId}-${equipeCodigo}-VAZ${String(novoSeq).padStart(3,'0')}`;
-  }
-  await setDoc(ref, { [cidadeId]: novoSeq }, { merge:true });
+  const minimo = maiorSeqConhecida(cidadeId);
+  const novoSeq = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    const seq = snap.exists() ? (snap.data()[cidadeId] || 0) : 0;
+    let n = Math.max(seq, minimo) + 1;
+    // Pula números que já têm documento (inclusive cancelados, que não aparecem na lista)
+    for (let tentativas = 0; tentativas < 100; tentativas++) {
+      const existente = await tx.get(doc(db, 'leaks', montarIdVazamento(cidadeId, equipeCodigo, n)));
+      if (!existente.exists()) break;
+      n++;
+    }
+    tx.set(ref, { [cidadeId]: n }, { merge: true });
+    return n;
+  });
   S.nextSeq[cidadeId] = novoSeq + 1;
-  return id;
+  return montarIdVazamento(cidadeId, equipeCodigo, novoSeq);
+}
+
+// Grava o ponto NOVO só se o número ainda estiver livre (transação). Devolve:
+//  'gravado'   — gravou agora;
+//  'ja-gravado' — o documento já existe e é este mesmo ponto (tentativa anterior gravou,
+//                 mas a resposta se perdeu na rede) — nada a fazer;
+//  'ocupado'   — o número já é de OUTRO ponto (ex.: celular com versão antiga do app
+//                 gerou o mesmo número): não sobrescreve; quem chamou pega outro número.
+async function gravarPontoNovoSemSobrescrever(leakId, leak, marcaEnvio) {
+  const { db, doc, runTransaction } = window.FB;
+  const r = doc(db, 'leaks', leakId);
+  // A transação não passa pelo setDocComSetor: garante o setor aqui (a regra exige).
+  if (leak.setor === undefined && window.FB._setorAtual) leak = { ...leak, setor: window.FB._setorAtual };
+  return runTransaction(db, async (tx) => {
+    const existente = await tx.get(r);
+    if (existente.exists()) {
+      return (marcaEnvio && existente.data().envioOrigem === marcaEnvio) ? 'ja-gravado' : 'ocupado';
+    }
+    tx.set(r, leak);
+    return 'gravado';
+  });
 }
 
 // ================================================================
@@ -8057,6 +8107,11 @@ async function confirmarQuick() {
   // Ponto recuperado de rascunho (app fechou na câmera) mantém a posição onde foi marcado
   const pos = S._quickPosFixa || S.pos;
   if (!pos) { toast('Aguardando GPS...'); return; }
+  // Sem sinal de GPS há mais de 2 min: a posição pode estar longe de onde o técnico está.
+  if (!S._quickPosFixa && S._gpsSemSinal && S.pos && S.pos.ms && Date.now() - S.pos.ms > 120000) {
+    const min = Math.round((Date.now() - S.pos.ms) / 60000);
+    if (!confirm(`O GPS está sem sinal há ${min} min. O ponto será gravado na última posição lida, que pode estar longe de onde você está agora.\n\nGravar assim mesmo?`)) return;
+  }
 
   // Bloqueia registrar sem nenhuma foto — tanto a foto única do registro rápido quanto
   // as fotos do modo completo contam. Pedido explícito: todo ponto (rápido ou completo)

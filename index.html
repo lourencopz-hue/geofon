@@ -17372,6 +17372,8 @@ function setor_montarGrafo(features, tol, insercoes) {
   const raiz = (x) => { while (pai[x] !== x) { pai[x] = pai[pai[x]]; x = pai[x]; } return x; };
   const unir = (a, b) => { const ra = raiz(a), rb = raiz(b); if (ra !== rb) pai[ra] = rb; };
   tubos.forEach(t => unir(t.a, t.b));
+  // Ligações feitas, para desenhar no mapa ("o que ligou com o quê"): [a, b, tipo, distância]
+  const ligs = []; const LIG = (a, b, t, d) => ligs.push([a, b, t, d]);
   // Cap e hidrante fecham UMA saída: a ponta de um tubo ou, direto, a saída de um tê/curva.
   // Ligam numa coisa só e nunca juntam redes diferentes. Ordem de preferência: ponta de DN
   // compatível, peça de DN compatível (cap PEAD DE110 colado no tê PEAD), ponta de outro DN,
@@ -17395,20 +17397,21 @@ function setor_montarGrafo(features, tol, insercoes) {
   pontas.forEach(e => {
     const cand = [];
     vizinhos(e.xy, Math.max(tol.r0, tol.r1)).forEach(([k, o, d]) => {
-      if (k === 'e') { if (o.id > e.id && o.tubo !== e.tubo && d <= tol.r0) { unir(e.id, o.id); e.liga++; o.liga++; } }
+      if (k === 'e') { if (o.id > e.id && o.tubo !== e.tubo && d <= tol.r0) { unir(e.id, o.id); e.liga++; o.liga++; LIG(e, o, 'pp', d); } }
       else if (!o.operavel && !o.terminal && d <= tol.r1 && !bloqueado(e.xy, o.xy)) cand.push([o, d]);
     });
     // Ponta fechada por cap: o tubo acaba ali. Só pode ligar em peça do mesmo diâmetro (a luva
     // antes do cap); peça de outro diâmetro é de outra rede (Criciúma: ponta DN 100 com cap
     // encostada numa curva DN 150).
-    if (e.fechadaPor) { const dnT = tubos[e.tubo].dn; for (let i = cand.length - 1; i >= 0; i--) if (!(cand[i][0].dns.length && dnT && setor_dnCompat(cand[i][0].dns, dnT))) cand.splice(i, 1); }
+    if (e.fechadaPor) { const dnT = tubos[e.tubo].dn; for (let i = cand.length - 1; i >= 0; i--) if (!(cand[i][0].dns.length && dnT && setor_dnCompat(cand[i][0].dns, dnT))) { LIG(e, cand[i][0], 'naoCap', cand[i][1]); cand.splice(i, 1); } }
     if (!cand.length) return;
     const dMin = Math.min(...cand.map(c => c[1]));
-    cand.forEach(([o, d]) => { if (d <= dMin + 0.3) { unir(e.id, E + o.id); e.liga++; o.liga++; o.nPontas = (o.nPontas || 0) + 1; } });
+    cand.forEach(([o, d]) => { if (d <= dMin + 0.3) { LIG(e, o, 'ep', d); unir(e.id, E + o.id); e.liga++; o.liga++; o.nPontas = (o.nPontas || 0) + 1; } });
   });
   // Cap/hidrante: une com o que escolheu acima
   pecas.forEach(p => {
     const best = p._escolha; if (!best) return; delete p._escolha;
+    LIG(best.o, p, 'cap', best.d);
     if (best.k === 'e') { unir(best.o.id, E + p.id); best.o.liga++; p.liga++; p.pontaTerminal = best.o.id; }
     else { unir(E + best.o.id, E + p.id); best.o.liga++; p.liga++; best.o.nPontas = (best.o.nPontas || 0) + 1; }
   });
@@ -17418,9 +17421,10 @@ function setor_montarGrafo(features, tol, insercoes) {
   const completa = (p) => (p.nPontas || 0) >= setor_saidasPeca(p);
   pecas.forEach(p => {
     if (p.operavel || p.terminal) return;
-    vizinhos(p.xy, tol.r2).forEach(([k, o]) => {
+    vizinhos(p.xy, tol.r2).forEach(([k, o, d]) => {
       if (k !== 'p' || o.operavel || o.terminal || o.id <= p.id || bloqueado(p.xy, o.xy)) return;
-      if (!setor_dnPecasCompat(p.dns, o.dns) && completa(p) && completa(o)) { p.naoJuntou = (p.naoJuntou || 0) + 1; o.naoJuntou = (o.naoJuntou || 0) + 1; return; }
+      if (!setor_dnPecasCompat(p.dns, o.dns) && completa(p) && completa(o)) { p.naoJuntou = (p.naoJuntou || 0) + 1; o.naoJuntou = (o.naoJuntou || 0) + 1; LIG(p, o, 'nao', d); return; }
+      LIG(p, o, 'pc', d);
       unir(E + p.id, E + o.id); p.liga++; o.liga++;
     });
   });
@@ -17431,9 +17435,9 @@ function setor_montarGrafo(features, tol, insercoes) {
     const lados = new Set(), vizV = [], lig = [], infoLado = new Map();
     const marcar = (r, o, dn) => { lados.add(r); if (!infoLado.has(r)) infoLado.set(r, { ll: o.ll, dn }); };
     vizinhos(p.xy, Math.max(tol.r1, tol.r2)).forEach(([k, o, d]) => {
-      if (k === 'e' && d <= tol.r1 && !bloqueado(p.xy, o.xy)) { marcar(raiz(o.id), o, tubos[o.tubo].dn); o.liga++; p.liga++; lig.push(o.xy); }
+      if (k === 'e' && d <= tol.r1 && !bloqueado(p.xy, o.xy)) { marcar(raiz(o.id), o, tubos[o.tubo].dn); o.liga++; p.liga++; lig.push(o.xy); LIG(p, o, 'v', d); }
       else if (k === 'p' && o !== p && d <= tol.r2 && !o.terminal && !bloqueado(p.xy, o.xy)) {
-        if (o.operavel) { vizV.push(o.id); lig.push(o.xy); } else { marcar(raiz(E + o.id), o, null); o.liga++; p.liga++; lig.push(o.xy); }
+        if (o.operavel) { vizV.push(o.id); lig.push(o.xy); } else { marcar(raiz(E + o.id), o, null); o.liga++; p.liga++; lig.push(o.xy); LIG(p, o, 'v', d); }
       }
     });
     // Registro que só achou um lado: o tubo do outro lado às vezes para um pouco mais longe
@@ -17441,7 +17445,7 @@ function setor_montarGrafo(features, tol, insercoes) {
     if (p.operavel !== 'descarga' && lados.size === 1 && !vizV.length) {
       const r1 = [...lados][0];
       const cand = vizinhos(p.xy, tol.r1 * 2).filter(([k, o]) => k === 'e' && raiz(o.id) !== r1 && !bloqueado(p.xy, o.xy)).sort((a, b) => a[2] - b[2]);
-      if (cand.length) { marcar(raiz(cand[0][1].id), cand[0][1], tubos[cand[0][1].tubo].dn); cand[0][1].liga++; p.liga++; p.ladoLargo = true; lig.push(cand[0][1].xy); }
+      if (cand.length) { marcar(raiz(cand[0][1].id), cand[0][1], tubos[cand[0][1].tubo].dn); cand[0][1].liga++; p.liga++; p.ladoLargo = true; lig.push(cand[0][1].xy); LIG(p, cand[0][1], 'v', cand[0][2]); }
     }
     p.lados = [...lados]; p.vizV = vizV; p._infoLado = infoLado;
     // Ligada dos dois lados = há ligações em sentidos opostos (produto escalar negativo)
@@ -17462,7 +17466,7 @@ function setor_montarGrafo(features, tol, insercoes) {
   const valvDoGrupo = Array.from({ length: nG }, () => []);
   valvulas.forEach(v => v.gs.forEach(g => valvDoGrupo[g].push(v.id)));
 
-  return { tol, kx, ky, lat0, proj, tubos, pontas, pecas, valvulas, nG, kmGrupo, valvDoGrupo, vizinhos, insercoes: insR.info };
+  return { tol, kx, ky, lat0, proj, tubos, pontas, pecas, valvulas, nG, kmGrupo, valvDoGrupo, vizinhos, insercoes: insR.info, ligs };
 }
 
 // Diâmetros de uma peça, do campo DN ("50", "100x50") e do código (DN50, DE110). Polegada fica de fora.
@@ -17827,6 +17831,7 @@ function setor_abrirAba() {
     // ação, o Leaflet fecha o antigo antes de abrir o novo)
     mapSetor.on('popupclose', () => setTimeout(() => { const st = setor_st(); const pp = mapSetor._popup; if (st.ladosSel && !(pp && mapSetor.hasLayer(pp))) { st.ladosSel = null; setor_desenharLados(); } }, 0));
     mapSetor.on('popupopen', (e) => setor_popupArrastavel(e.popup));
+    mapSetor.on('zoomend moveend', () => setor_desenharLigacoes());
   }
   setTimeout(() => mapSetor.invalidateSize(), 100);
   setor_render();
@@ -17893,6 +17898,7 @@ function setor_ligarOrigens() {
 
 function setor_recalcular(enquadrar, grupoSel) {
   const st = setor_st(); if (!st.G) return;
+  setor_desenharLigacoes();
   setor_ligarOrigens();
   const est = {};
   st.G.valvulas.forEach(v => { const e = st.estado[setor_chaveValv(v)]; if (e && e !== setor_estadoPadrao(v)) est[v.id] = e; });
@@ -18910,6 +18916,57 @@ function setor_iconeElem(e) {
   return L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 13],
     html: '<div style="position:relative;width:26px;height:26px;border-radius:6px;background:' + cor + ';border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);color:#fff;display:flex;align-items:center;justify-content:center"><i class="ti ti-' + ic + '" style="font-size:14px"></i>' + aviso + '</div>' });
 }
+// ===== Ligações da rede no mapa (a partir do zoom de rua) =====
+// Mostra o que o grafo ligou com o quê: ponta↔ponta e ponta→peça (verde), peça↔peça (verde
+// tracejado), cap/hidrante (laranja), lados dos registros (preto), peças perto que NÃO juntaram
+// (vermelho tracejado), lados religados à mão (azul) e pontas soltas (círculo vermelho).
+const SETOR_LIG_ZOOM = 17;
+const SETOR_LIG_COR = { pp: '#00a651', ep: '#00a651', pc: '#00a651', cap: '#ff8c00', v: '#1a1a1a', nao: '#e00000', naoCap: '#e00000', man: '#1565c0' };
+const SETOR_LIG_NOME = { pp: 'Ponta ↔ ponta', ep: 'Ponta → peça', pc: 'Peça ↔ peça', cap: 'Cap/hidrante fecha', v: 'Lado do registro', nao: 'NÃO juntou (diâmetros diferentes, as duas peças completas)', naoCap: 'NÃO ligou (ponta com cap, peça de outro diâmetro)', man: 'Lado religado à mão' };
+function setor_descLig(o) {
+  const G = setor_st().G;
+  if (o.tubo !== undefined && !o.props) { const t = G.tubos[o.tubo]; return 'ponta do tubo' + (t && t.dn ? ' DN ' + t.dn : ' sem DN'); }
+  const p = o.props || {};
+  let nome = '';
+  for (const k of Object.keys(p)) if (/^(bloco|block|blockname|nome|name|_bloco)$/i.test(k) && p[k]) { nome = String(p[k]); break; }
+  const tipo = o.operavel ? setor_nomeTipoMin(o.operavel) : (o.tipo === 'insercao' ? 'peça inserida' : (o.tipo || 'peça'));
+  return escHtml(tipo + (nome ? ' ' + nome : '') + (o.dns && o.dns.length ? ' (DN ' + o.dns.join('x') + ')' : ''));
+}
+function setor_desenharLigacoes() {
+  const st = setor_st();
+  if (!mapSetor) return;
+  if (!st.camLig) { st.camLig = L.layerGroup().addTo(mapSetor); st.rendLig = L.svg({ pane: 'paneSetorValv' }); }
+  st.camLig.clearLayers();
+  const G = st.G, ver = G && G.ligs && mapSetor.getZoom() >= SETOR_LIG_ZOOM;
+  if (!st.legLig) {
+    const c = L.control({ position: 'bottomleft' });
+    c.onAdd = () => { const d = L.DomUtil.create('div'); d.style.cssText = 'background:#fff;padding:6px 8px;border-radius:6px;font:12px sans-serif;box-shadow:0 1px 4px #0004;line-height:1.5;color:#222';
+      d.innerHTML = '<b>Ligações da rede</b><br><span style="color:#00a651">━</span> ligado &nbsp;<span style="color:#00a651">┅</span> peça↔peça<br><span style="color:#ff8c00">━</span> cap/hidrante &nbsp;<span style="color:#1a1a1a">━</span> lado do registro<br><span style="color:#1565c0">━</span> religado à mão<br><span style="color:#e00000">┅</span> não juntou &nbsp;<span style="color:#e00000">○</span> ponta solta'; return d; };
+    c.addTo(mapSetor); st.legLig = c.getContainer();
+  }
+  st.legLig.style.display = ver ? '' : 'none';
+  if (!ver) return;
+  const b = mapSetor.getBounds().pad(0.2);
+  const km = (d) => (d || 0).toFixed(1).replace('.', ',') + ' m';
+  const linha = (a, c, t, html) => {
+    const cor = SETOR_LIG_COR[t], tr = (t === 'pc' || t === 'nao' || t === 'naoCap');
+    const opts = { renderer: st.rendLig, pane: 'paneSetorValv', color: cor, weight: tr ? 3 : 4, opacity: 0.95, dashArray: tr ? '5 4' : null };
+    const curto = Math.abs(a[0] - c[0]) < 3.5e-6 && Math.abs(a[1] - c[1]) < 4e-6; // menos de ~0,4 m: bolinha
+    const lyr = curto ? L.circleMarker(a, Object.assign(opts, { radius: 4, fillOpacity: 0.9, fillColor: cor, dashArray: null })) : L.polyline([a, c], opts);
+    lyr.bindPopup('<b>' + SETOR_LIG_NOME[t] + '</b><br>' + html).addTo(st.camLig);
+  };
+  G.ligs.forEach(([a, o, t, d]) => {
+    if (!b.contains(a.ll) && !b.contains(o.ll)) return;
+    linha(a.ll, o.ll, t, setor_descLig(a) + '<br>→ ' + setor_descLig(o) + '<br>distância ' + km(d));
+  });
+  // Lados religados à mão (booster, reservatório, ETA)
+  const man = (centro, lados, nome) => (lados || []).forEach(l => { if (l && l.lig && (b.contains(centro) || b.contains(l.lig))) linha(centro, l.lig, 'man', escHtml(nome) + '<br>→ ponta do tubo escolhido' + (l.dn ? ' (DN ' + l.dn + ')' : '') + (l.d != null ? '<br>distância ' + km(l.d) : '')); });
+  G.valvulas.forEach(v => man(v.ll, v.ladosInfo, (v.elem && v.elem.nome) || setor_nomeTipoMin(v.operavel)));
+  (st.elems || []).forEach(e => { if (e && e.lados && isFinite(e.lat)) man([e.lat, e.lng], e.lados, e.nome || setor_nomeTipoMin(e.tipo)); });
+  G.pontas.forEach(e => { if (e.liga === 0 && b.contains(e.ll)) L.circleMarker(e.ll, { renderer: st.rendLig, pane: 'paneSetorValv', radius: 5, color: '#e00000', weight: 2, fill: false })
+    .bindPopup('<b>Ponta solta</b><br>' + setor_descLig(e) + '<br>não liga em nada a até ' + String(G.tol.r1).replace('.', ',') + ' m').addTo(st.camLig); });
+}
+
 function setor_desenharElems() {
   const st = setor_st(); if (!st.camadas) return;
   if (!st.camadas.elems) st.camadas.elems = L.layerGroup().addTo(mapSetor);

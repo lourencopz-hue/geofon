@@ -11919,7 +11919,7 @@ function renderDMCsTabela() {
   const busca = textoBusca(S._dmcTabBusca);
   const filtradas = todas.filter(l => {
     if (S._manageFiltroCidade && l.c.id !== S._manageFiltroCidade) return false;
-    if (busca && !textoBusca(l.c.nome + ' ' + l.c.prefixo + ' ' + (l.c.regional || '') + ' ' + (l.d ? l.d.nome + ' ' + (l.d.sigla || '') : '')).includes(busca)) return false;
+    if (busca && !textoBusca(l.c.nome + ' ' + l.c.prefixo + ' ' + (l.c.regional || '') + ' ' + (l.c.codigoAS || '') + ' ' + (l.d ? l.d.nome + ' ' + (l.d.sigla || '') : '')).includes(busca)) return false;
     const precisaDMC = S._dmcTabSituacao || S._dmcTabFiltro;
     if (precisaDMC && !l.d) return false;
     if (S._dmcTabSituacao === '__sem' && l.d.situacao) return false;
@@ -12506,7 +12506,7 @@ function exportarDMCsTabelaXLSX() {
   const busca = textoBusca(S._dmcTabBusca);
   const linhas = todas.filter(l => {
     if (S._manageFiltroCidade && l.c.id !== S._manageFiltroCidade) return false;
-    if (busca && !textoBusca(l.c.nome + ' ' + l.c.prefixo + ' ' + (l.c.regional || '') + ' ' + l.d.nome + ' ' + (l.d.sigla || '')).includes(busca)) return false;
+    if (busca && !textoBusca(l.c.nome + ' ' + l.c.prefixo + ' ' + (l.c.regional || '') + ' ' + (l.c.codigoAS || '') + ' ' + l.d.nome + ' ' + (l.d.sigla || '')).includes(busca)) return false;
     if (S._dmcTabSituacao === '__sem' && l.d.situacao) return false;
     if (S._dmcTabSituacao && S._dmcTabSituacao !== '__sem' && l.d.situacao !== S._dmcTabSituacao) return false;
     if (S._dmcTabFiltro === 'dividir' && !l.div.nivel) return false;
@@ -12525,9 +12525,9 @@ function exportarDMCsTabelaXLSX() {
     return true;
   }).sort((a, b) => textoBusca(a.c.nome).localeCompare(textoBusca(b.c.nome)) || textoBusca(a.d.nome).localeCompare(textoBusca(b.d.nome)));
   if (!linhas.length) { toast('Nada para exportar com esses filtros'); return; }
-  const dados = [['Município', 'Sigla município', 'Regional', 'Tipo', 'DMC (nome)', 'Sigla DMC', 'Cód. GIS', 'Situação', 'Macromedidor', 'Na Gestão de Ativos', 'Supervisório', 'FP disponível', 'Link do supervisório', 'Ligações', 'Pontos de pressão', 'Volume médio mensal (m³)', 'Vazão média (m³/h)', 'Extensão de rede (km)', 'Extensão aproximada?', 'Contorno KML', 'Vazamentos', 'Divisão', 'Motivo']];
+  const dados = [['Município', 'Sigla município', 'Regional', 'Cód. AS (SCI)', 'Tipo', 'DMC (nome)', 'Sigla DMC', 'Cód. GIS', 'Situação', 'Macromedidor', 'Na Gestão de Ativos', 'Supervisório', 'FP disponível', 'Link do supervisório', 'Ligações', 'Pontos de pressão', 'Volume médio mensal (m³)', 'Vazão média (m³/h)', 'Extensão de rede (km)', 'Extensão aproximada?', 'Contorno KML', 'Vazamentos', 'Divisão', 'Motivo']];
   linhas.forEach(l => dados.push([
-    l.c.nome, l.c.prefixo, l.c.regional || '', ehAreaGeofonamento(l.d) ? 'Área de geofonamento' : 'DMC', l.d.nome, l.d.sigla || '',
+    l.c.nome, l.c.prefixo, l.c.regional || '', l.c.codigoAS ? (/^[1-9]\d{0,14}$/.test(String(l.c.codigoAS)) ? Number(l.c.codigoAS) : String(l.c.codigoAS)) : '', ehAreaGeofonamento(l.d) ? 'Área de geofonamento' : 'DMC', l.d.nome, l.d.sigla || '',
     l.d.codigoGis ? (/^[1-9]\d{0,14}$/.test(String(l.d.codigoGis)) ? Number(l.d.codigoGis) : String(l.d.codigoGis)) : '',
     l.d.situacao || '', l.d.macromedidor || '',
     macroPermiteCadastroAtivos(l.d.macromedidor) ? (l.d.macroCadastroAtivos ? 'Sim' : 'Não') : '',
@@ -12541,7 +12541,7 @@ function exportarDMCsTabelaXLSX() {
     l.div.nivel === 'dividir' ? 'Dividir' : l.div.nivel === 'verificar' ? 'Verificar' : '', l.div.motivos.join('; ')
   ]));
   const ws = XLSX.utils.aoa_to_sheet(dados);
-  ws['!cols'] = [18, 8, 12, 20, 26, 22, 10, 14, 16, 11, 12, 10, 40, 9, 10, 12, 11, 9, 11, 10, 9, 9, 9, 50].map(w => ({ wch: w }));
+  ws['!cols'] = [18, 8, 12, 12, 20, 26, 22, 10, 14, 16, 11, 12, 10, 40, 9, 10, 12, 11, 9, 11, 10, 9, 9, 9, 50].map(w => ({ wch: w }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'DMCs');
   const hoje = new Date().toISOString().slice(0, 10);

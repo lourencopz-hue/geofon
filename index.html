@@ -17313,7 +17313,7 @@ let mapSetor = null;
 // Setorização (2026-12-09): quem calibra (cadastro operacional) e quem só usa (simula fechamentos)
 // são coisas diferentes. Calibrar: só o DIPEO. Usar: DIPEO + lista provisória de supervisores, até
 // existir a liberação por módulo e cidade (outra conversa).
-const SETOR_USO_EMAILS = ['aaferreira@casan.com.br', 'fmcardoso@casan.com.br', 'ra110884@casan.com.br', 'pcosta@casan.com.br'];
+const SETOR_USO_EMAILS = ['aaferreira@casan.com.br', 'fmcardoso@casan.com.br', 'ra110884@casan.com.br', 'pcosta@casan.com.br', 'lzanette@casan.com.br'];
 function setorPodeCalibrar() { return S.user?.email === EMAIL_DIPEO; }
 function setorVisivel() { return setorPodeCalibrar() || SETOR_USO_EMAILS.includes(String(S.user?.email || '').toLowerCase()); }
 function setor_emCalib() {

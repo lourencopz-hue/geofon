@@ -19000,7 +19000,10 @@ function setor_elemCardHTML() {
   const cont = {}; els.forEach(e => { cont[e.tipo] = (cont[e.tipo] || 0) + 1; });
   let h = '<div class="card" style="padding:10px 12px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><b style="font-size:12.5px"><i class="ti ti-building-factory"></i> Elementos da rede</b>' +
     '<button class="btn sm" onclick="setor_importarElementos()"><i class="ti ti-file-import"></i> Importar planilhas</button></div>' +
-    '<div style="font-size:10.5px;color:var(--text3);margin-top:3px">CSV do SA (ETA, reservatório, elevatória) e Gestão de Ativos (macro e VRP). Pode escolher vários de uma vez.</div>';
+    '<div style="font-size:10.5px;color:var(--text3);margin-top:3px">CSV do SA (ETA, reservatório, elevatória) e Gestão de Ativos (macro e VRP). Pode escolher vários de uma vez.</div>' +
+    '<div style="font-size:11px;color:#b35c00;background:#fff4e6;border:1px solid #f5c08a;border-radius:6px;padding:5px 7px;margin-top:5px;line-height:1.45"><i class="ti ti-alert-triangle"></i> <b>Importe sempre o arquivo da regional inteira.</b> ' +
+    'Cada tipo de arquivo substitui tudo o que havia dele: um arquivo só com uma cidade tira as outras cidades daquele tipo (os ajustes delas ficam guardados e voltam quando forem importadas de novo). ' +
+    'Os tipos são independentes: elevatórias, reservatórios, ETA e Gestão de Ativos podem ser importados separados, um não mexe no outro.</div>';
   if (st.relImport && st.relImport.length) h += '<div style="font-size:11px;margin-top:5px;padding:5px 7px;background:var(--bg2);border-radius:5px;line-height:1.5">' + st.relImport.join('<br>') + '</div>';
   const fontes = Object.entries(arq);
   if (fontes.length) h += '<details style="margin-top:4px"><summary style="font-size:11px;cursor:pointer;color:var(--text2)">Arquivos importados (' + fontes.length + ')</summary>' + fontes.map(([f, a]) =>

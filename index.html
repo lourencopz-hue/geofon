@@ -18905,7 +18905,7 @@ function setor_desenharPecasUso(ver) {
   if (!st.legLig) {
     const c = L.control({ position: 'bottomleft' });
     c.onAdd = () => { const d = L.DomUtil.create('div'); d.style.cssText = 'background:#fff;padding:6px 8px;border-radius:6px;font:12px sans-serif;box-shadow:0 1px 4px #0004;line-height:1.5;color:#222';
-      d.innerHTML = '<span style="color:#495057">●</span> peça (tê, curva, luva…) &nbsp;<span style="color:#f08c00">■</span> cap / hidrante'; return d; };
+      d.innerHTML = '<span style="color:#495057">●</span> peça (tê, curva, luva…) &nbsp;<span style="color:#f08c00">■</span> cap / hidrante<br><span style="color:#e00000">○</span> ponta solta (não liga em nada)'; return d; };
     c.addTo(mapSetor); st.legLig = c.getContainer(); st.legLig._modo = 'uso'; st.legLigCtl = c;
   }
   st.legLig.style.display = ver ? '' : 'none';
@@ -18918,6 +18918,8 @@ function setor_desenharPecasUso(ver) {
       : L.circleMarker(p.ll, { renderer: st.rendLig, pane: 'paneSetorValv', radius: 3, color: '#fff', weight: 1, fillColor: '#495057', fillOpacity: 1 });
     mk.bindTooltip(setor_descLig(p), { direction: 'top' }).addTo(st.camLig);
   });
+  G.pontas.forEach(e => { if (e.liga === 0 && b.contains(e.ll)) L.circleMarker(e.ll, { renderer: st.rendLig, pane: 'paneSetorValv', radius: 5, color: '#e00000', weight: 2, fill: false })
+    .bindTooltip('Ponta solta: ' + setor_descLig(e) + ' — não liga em nada a até ' + String(G.tol.r1).replace('.', ',') + ' m', { direction: 'top' }).addTo(st.camLig); });
 }
 function setor_desenharElems() {
   const st = setor_st(); if (!st.camadas) return;
@@ -19380,6 +19382,76 @@ function setor_descargasCardHTML() {
   return '<div class="card" style="padding:10px 12px;margin-bottom:10px;border-left:4px solid #1c7ed6"><b style="font-size:12.5px"><i class="ti ti-arrow-big-down-lines"></i> Descargas abertas (' + ids.length + ')</b>' +
     setor_listaValvHTML(ids, 'Nenhuma descarga aberta. Clique numa descarga (seta) no mapa para abrir na simulação.', nota) + '</div>';
 }
+// ===== Redes sem origem (modo Usar) — para achar problemas de cadastro =====
+// Lista as redes que não recebem água de nenhuma origem; ao clicar numa delas (no card ou no
+// tubo), ela acende em cinza (como a área sem água) e o card mostra o ponto mais perto de
+// rede com água — normalmente onde falta a ligação no desenho.
+function setor_semOrigemPerto(c) {
+  const st = setor_st(), G = st.G, R = st.R;
+  const compDe = (k, o) => k === 'e' ? R.compG[G.tubos[o.tubo].g] : (o.g != null ? R.compG[o.g] : null);
+  let best = null;
+  const testa = (xy, ll) => G.vizinhos(xy, 60).forEach(([k, o, d]) => {
+    if (k === 'p' && o.operavel) return;
+    const cc = compDe(k, o); if (cc == null || cc === c.id) return;
+    const outra = R.comps[cc]; if (!outra || outra.situacao !== 'agua') return;
+    if (!best || d < best.d) best = { d, de: ll, para: o.ll };
+  });
+  G.pontas.forEach(e => { if (R.compG[G.tubos[e.tubo].g] === c.id) testa(e.xy, e.ll); });
+  G.pecas.forEach(p => { if (!p.operavel && p.g != null && R.compG[p.g] === c.id) testa(p.xy, p.ll); });
+  return best;
+}
+function setor_semOrigemCardHTML() {
+  const st = setor_st(), R = st.R, G = st.G;
+  const comps = R.comps.filter(c => c.situacao === 'cadastro' && c.km > 0).sort((a, b) => b.km - a.km);
+  if (!comps.length) return '';
+  const tot = comps.reduce((s, c) => s + c.km, 0);
+  const sel = st.sel != null ? R.comps[st.sel] : null;
+  let h = '<div class="card" style="padding:10px 12px;margin-bottom:10px;border-left:4px solid #868e96"><b style="font-size:12.5px;color:#495057"><i class="ti ti-unlink"></i> Redes sem origem (' + comps.length + ' · ' + formatarExtensao(tot) + ')</b>' +
+    '<div style="font-size:11px;color:var(--text2);margin:2px 0 4px">Rede que não recebe água de nenhuma origem: em geral falta uma ligação no cadastro. Clique numa rede (aqui ou no tubo pontilhado cinza) para destacar.</div>';
+  if (sel && sel.situacao === 'cadastro') {
+    if (!sel._perto) sel._perto = setor_semOrigemPerto(sel) || { d: null };
+    const pr = sel._perto;
+    const nTr = G.tubos.filter(t => R.compG[t.g] === sel.id).length;
+    const nPs = G.pontas.filter(e => e.liga === 0 && R.compG[G.tubos[e.tubo].g] === sel.id).length;
+    h += '<div style="background:#f1f3f5;border-radius:6px;padding:6px 8px;font-size:11.5px;margin-bottom:6px"><b>Selecionada: ' + formatarExtensao(sel.km) + '</b> · ' + nTr + ' trecho(s) · ' + nPs + ' ponta(s) solta(s)' +
+      (pr.d != null ? '<br>Rede com água mais perto: <b>' + String(Math.round(pr.d * 10) / 10).replace('.', ',') + ' m</b> <button class="btn sm" onclick="setor_irSemOrigemPerto()"><i class="ti ti-focus-2"></i> Ver o ponto</button>'
+        : '<br>Nenhuma rede com água a menos de 60 m.') +
+      '<div style="margin-top:4px"><button class="btn sm" onclick="setor_selecionarSetor(' + sel.id + ')"><i class="ti ti-x"></i> Tirar o destaque</button></div></div>';
+  }
+  const lim = 12;
+  h += '<table class="data-table" style="width:100%;font-size:11.5px"><tbody>' + comps.slice(0, lim).map(c =>
+    '<tr' + (st.sel === c.id ? ' style="background:#e9ecef"' : '') + '><td>' + formatarExtensao(c.km) + '</td><td style="text-align:right"><button class="btn sm" title="Destacar no mapa" onclick="setor_selecionarSetor(' + c.id + ')"><i class="ti ti-focus-2"></i></button></td></tr>').join('') + '</tbody></table>' +
+    (comps.length > lim ? '<div style="font-size:11px;color:var(--text3)">+ ' + (comps.length - lim) + ' redes menores (' + formatarExtensao(comps.slice(lim).reduce((s, c) => s + c.km, 0)) + ')</div>' : '');
+  return h + '</div>';
+}
+function setor_irSemOrigemPerto() {
+  const st = setor_st(); const c = st.sel != null ? st.R.comps[st.sel] : null;
+  if (!c || !c._perto || c._perto.d == null) return;
+  mapSetor.fitBounds(L.latLngBounds([c._perto.de, c._perto.para]).pad(2), { maxZoom: 19 });
+}
+function setor_desenharSelSemOrigem(limpar) {
+  const st = setor_st(); if (!mapSetor) return;
+  if (!st.camSemOrig) st.camSemOrig = L.layerGroup().addTo(mapSetor);
+  const c = !limpar && st.sel != null && st.R ? st.R.comps[st.sel] : null;
+  const chave = c && c.situacao === 'cadastro' ? st.G.tubos.length + '|' + c.grupos.slice().sort((a, b) => a - b).join(',') : '';
+  if (st._semOrigChave === chave) return;
+  st._semOrigChave = chave;
+  st.camSemOrig.clearLayers();
+  if (!chave || typeof turf === 'undefined') return;
+  const linhas = st.G.tubos.filter(t => st.R.compG[t.g] === c.id).map(t => t.coords);
+  if (!linhas.length) return;
+  try {
+    let ml = turf.multiLineString(linhas);
+    try { ml = turf.simplify(ml, { tolerance: 0.00002, highQuality: false }); } catch(e) {}
+    const geo = turf.buffer(ml, st.largAreaSemAgua || 30, { units: 'meters', steps: 3 });
+    L.geoJSON(geo, { pane: 'paneSetorArea', interactive: false, style: { color: '#495057', weight: 2, dashArray: '6 4', fillColor: '#868e96', fillOpacity: 0.28 } }).addTo(st.camSemOrig);
+  } catch(e) { console.warn('setor: buffer sem origem', e); }
+  const p = c._perto || (c._perto = setor_semOrigemPerto(c) || { d: null });
+  if (p.d != null) {
+    st.camSemOrig.addLayer(L.polyline([p.de, p.para], { pane: 'paneSetorValv', color: '#1c7ed6', weight: 3, dashArray: '4 4' }).bindTooltip('Rede com água mais perto: ' + String(Math.round(p.d * 10) / 10).replace('.', ',') + ' m'));
+    st.camSemOrig.addLayer(L.circleMarker(p.de, { pane: 'paneSetorValv', radius: 7, color: '#1c7ed6', weight: 2, fill: false, interactive: false }));
+  }
+}
 function setor_simCardHTML() {
   const st = setor_st(), G = st.G;
   const fech = G.valvulas.filter(v => !setor_valvAberta(v, setor_estadoValv(v)) && setor_estadoPadrao(v) === 'A').length;
@@ -19431,9 +19503,11 @@ function setor_render() {
 
   // Modo Usar: só resumo, Isolar trecho, Sem água pelo fechamento, Descargas abertas e Simulação
   if (!setor_emCalib()) {
-    el.innerHTML = setor_isoCardHTML() + setor_semAguaCardHTML() + setor_descargasCardHTML() + setor_simCardHTML();
+    el.innerHTML = setor_isoCardHTML() + setor_semAguaCardHTML() + setor_semOrigemCardHTML() + setor_descargasCardHTML() + setor_simCardHTML();
+    setor_desenharSelSemOrigem();
     return;
   }
+  setor_desenharSelSemOrigem(true);
   // Isolar trecho (Fase 2)
   let h = setor_moverCardHTML() + setor_ligarCardHTML() + setor_isoCardHTML();
   // Áreas sem água pelos fechamentos

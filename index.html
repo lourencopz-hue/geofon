@@ -435,7 +435,8 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
 <div class="panel" id="setorizacao" style="display:none">
   <div style="display:flex;width:100%;height:100%;overflow:hidden">
     <div style="width:350px;flex-shrink:0;overflow-y:auto;padding:12px;border-right:1px solid var(--border);background:var(--bg)">
-      <div style="font-size:14px;font-weight:700;margin-bottom:2px"><i class="ti ti-topology-ring-3"></i> Setorização <span style="font-size:10px;font-weight:600;color:var(--amber);border:1px solid var(--amber);border-radius:8px;padding:1px 6px;vertical-align:middle">protótipo · só você vê</span></div>
+      <div style="font-size:14px;font-weight:700;margin-bottom:2px"><i class="ti ti-topology-ring-3"></i> Setorização <span style="font-size:10px;font-weight:600;color:var(--amber);border:1px solid var(--amber);border-radius:8px;padding:1px 6px;vertical-align:middle">em teste</span></div>
+      <div id="setor-modo-bar"></div>
       <div style="font-size:11px;color:var(--text3);margin-bottom:8px">Áreas calculadas pela rede: a busca sai das origens e para nos registros fechados.</div>
       <div style="display:flex;gap:6px;margin-bottom:8px">
         <select id="setor-cidade" style="flex:1;padding:7px 10px;font-size:12.5px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)"><option value="">Município com rede...</option></select>
@@ -17022,7 +17023,7 @@ function setor_grupoMaisProximo(G, lat, lng) {
 // origens: [{ id, nome, g }]. Busca em profundidade (pilha) pelos grupos, atravessando
 // só válvulas abertas.
 function setor_calcular(G, estado, origens) {
-  const aberta = (v) => (estado[v.id] || setor_estadoPadrao(v)) === 'A';
+  const aberta = (v) => setor_valvAberta(v, estado[v.id]);
   const compG = new Int32Array(G.nG).fill(-1);
   const comps = [];
   // Origens primeiro, para os setores abastecidos ficarem no começo da lista
@@ -17063,9 +17064,24 @@ function setor_calcular(G, estado, origens) {
 // levam só a pontas sem outra alimentação ficam abertos (essas pontas perdem água de
 // qualquer jeito). Isso dá sempre o menor km sem água possível e o menor número de
 // registros para esse km.
+// Registro marcado "não fecha" ou "não encontrado" não pode entrar no fechamento: o trecho do
+// outro lado dele passa a fazer parte do alvo e a busca vai até os próximos registros.
 function setor_isolar(G, estado, origens, gruposAlvo) {
+  const alvo = new Set(gruposAlvo), travados = new Set();
+  let r;
+  for (let i = 0; i < 80; i++) {
+    r = setor_isolarBase(G, estado, origens, [...alvo]);
+    const tr = (r.fechar || []).filter(id => setor_valvTravada(estado[id]));
+    if (!tr.length) break;
+    tr.forEach(id => { travados.add(id); G.pecas[id].gs.forEach(g => alvo.add(g)); (G.pecas[id].vizV || []).forEach(id2 => G.pecas[id2].gs.forEach(g => alvo.add(g))); });
+  }
+  r.travados = [...travados];
+  r.alvoAmpliado = [...alvo].filter(g => !gruposAlvo.includes(g));
+  return r;
+}
+function setor_isolarBase(G, estado, origens, gruposAlvo) {
   const alvo = new Set(gruposAlvo);
-  const aberta = (v) => (estado[v.id] || setor_estadoPadrao(v)) === 'A';
+  const aberta = (v) => setor_valvAberta(v, estado[v.id]);
   const gOrig = new Set(origens.map(o => o.g).filter(g => g != null && g >= 0));
   if ([...alvo].some(g => gOrig.has(g))) return { impossivel: 'origem', fechar: [], jaFechados: [], semNecessidade: [], perdidos: [], descargas: [], km: 0 };
   // Grupos que chegam numa origem sem atravessar o alvo (busca a partir das origens)
@@ -17294,7 +17310,35 @@ const SETOR_ORIGENS_CONHECIDAS = {
 };
 let mapSetor = null;
 
-function setorVisivel() { return S.user?.email === EMAIL_DIPEO; }
+// Setorização (2026-12-09): quem calibra (cadastro operacional) e quem só usa (simula fechamentos)
+// são coisas diferentes. Calibrar: só o DIPEO. Usar: DIPEO + lista provisória de supervisores, até
+// existir a liberação por módulo e cidade (outra conversa).
+const SETOR_USO_EMAILS = ['aaferreira@casan.com.br', 'fmcardoso@casan.com.br', 'ra110884@casan.com.br', 'pcosta@casan.com.br'];
+function setorPodeCalibrar() { return S.user?.email === EMAIL_DIPEO; }
+function setorVisivel() { return setorPodeCalibrar() || SETOR_USO_EMAILS.includes(String(S.user?.email || '').toLowerCase()); }
+function setor_emCalib() {
+  const st = setor_st();
+  if (st.modoCalib == null) { try { st.modoCalib = localStorage.getItem('geofon_setor_modoCalib') === '1'; } catch(e) { st.modoCalib = false; } }
+  return setorPodeCalibrar() && st.modoCalib;
+}
+function setor_trocarModo(calib) {
+  const st = setor_st();
+  st.modoCalib = !!calib;
+  try { localStorage.setItem('geofon_setor_modoCalib', calib ? '1' : '0'); } catch(e) {}
+  if (mapSetor) mapSetor.closePopup();
+  st.ladosSel = null;
+  if (st.modo && st.modo !== 'isolar') st.modo = '';
+  if (!calib && st.inconsVis) { st.inconsVis = false; if (st.camadas) try { mapSetor.removeLayer(st.camadas.incons); } catch(e) {} }
+  if (st.G && st.R) { setor_pintar(); setor_desenharLigacoes(); }
+  setor_render();
+}
+// Estado na simulação: A aberto, F fechado, NF "não fecha" (fica aberto), NE "não encontrado"
+// (fica como está no cadastro). NF/NE não podem ser fechados: o Isolar procura os próximos.
+function setor_valvTravada(e) { return e === 'NF' || e === 'NE'; }
+function setor_valvAberta(v, e) {
+  const pad = setor_estadoPadrao(v); e = e || pad;
+  return e === 'A' || e === 'NF' || (e === 'NE' && pad === 'A');
+}
 function setor_aplicarVisibilidade() {
   const tab = document.querySelector('[data-tab="setorizacao"]');
   if (tab) tab.classList.toggle('hidden', !setorVisivel());
@@ -17472,8 +17516,9 @@ function setor_desenharRede() {
 }
 
 function setor_iconeValv(v) {
-  const aberta = setor_estadoValv(v) === 'A';
-  const cor = aberta ? '#2f9e44' : '#e03131';
+  const est = setor_estadoValv(v);
+  const aberta = setor_valvAberta(v, est);
+  const cor = setor_valvTravada(est) ? '#f08c00' : aberta ? '#2f9e44' : '#e03131';
   const seta = v.operavel === 'descarga';
   const tam = seta ? 34 : 20;
   let html = svgRegistro(cor, tam, rotacaoTelaConexao(v.props), seta);
@@ -17488,6 +17533,7 @@ function setor_iconeValv(v) {
 
 function setor_popupValv(v) {
   const st = setor_st();
+  if (!setor_emCalib()) { setor_popupValvUso(v); return; }
   const aberta = setor_estadoValv(v) === 'A';
   const p = v.props;
   const c = st.R.comps[st.R.compG[v.gs[0]]];
@@ -17512,17 +17558,59 @@ function setor_popupValv(v) {
       (o && o.modo === 'manual' ? '<button class="btn sm" style="margin-top:4px" onclick="setor_definirPapel(\'v\',' + v.id + ',0,\'auto\')"><i class="ti ti-wand"></i> Voltar ao automático</button>' : '');
     st.ladosSel = { kind: 'v', id: v.id };
   } else st.ladosSel = null;
-  html += '<div style="margin-top:6px;border-top:1px solid var(--border);padding-top:5px;font-size:12px">Simulação: <b style="color:' + (aberta ? 'var(--green)' : 'var(--red)') + '">' + (aberta ? txtA : txtF) + '</b>' +
-    (!v.doisLados && v.operavel !== 'descarga' ? '<br><small style="color:var(--amber)">Ligado só de um lado da rede — conferir o cadastro</small>' : '') +
-    '<div style="margin-top:4px"><button class="btn sm ' + (aberta ? 'danger' : 'primary') + '" onclick="setor_alternarValv(' + v.id + ')">' + (aberta ? '<i class="ti ti-lock"></i> ' + (booster ? 'Desligar' : 'Fechar') : '<i class="ti ti-lock-open"></i> ' + (booster ? 'Ligar' : 'Abrir')) + '</button></div></div></div>';
+  html += '<div style="margin-top:6px;border-top:1px solid var(--border);padding-top:5px;font-size:12px">' + setor_htmlSimValv(v) +
+    (!v.doisLados && v.operavel !== 'descarga' ? '<small style="color:var(--amber)">Ligado só de um lado da rede — conferir o cadastro</small>' : '') + '</div></div>';
   L.popup({ offset: [0, -6] }).setLatLng(v.ll).setContent(html).openOn(mapSetor);
   setor_desenharLados();
   if (c) { st.sel = c.id; setor_pintar(); setor_render(); }
 }
 
+// Parte "simulação" do popup (nos dois modos): abrir/fechar e, no registro, "não encontrado" e "não fecha"
+function setor_htmlSimValv(v) {
+  const est = setor_estadoValv(v), aberta = setor_valvAberta(v, est), booster = v.operavel === 'booster';
+  const txtA = booster ? 'ligado' : 'aberto', txtF = booster ? 'desligado' : 'fechado';
+  if (setor_valvTravada(est)) {
+    return 'Situação: <b style="color:#f08c00">' + (est === 'NF' ? 'não fecha' : 'não encontrado') + '</b> <small style="color:var(--text2)">(' + (aberta ? 'conta como aberto' : 'conta como fechado') + ')</small>' +
+      '<div style="font-size:11px;color:var(--text2);margin-top:2px">O isolamento procura os próximos registros.</div>' +
+      '<div style="margin-top:4px"><button class="btn sm" onclick="setor_marcarValv(' + v.id + ',\'\')"><i class="ti ti-arrow-back-up"></i> Desfazer (registro opera)</button></div>';
+  }
+  return 'Simulação: <b style="color:' + (aberta ? 'var(--green)' : 'var(--red)') + '">' + (aberta ? txtA : txtF) + '</b>' +
+    '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px"><button class="btn sm ' + (aberta ? 'danger' : 'primary') + '" onclick="setor_alternarValv(' + v.id + ')">' + (aberta ? '<i class="ti ti-lock"></i> ' + (booster ? 'Desligar' : 'Fechar') : '<i class="ti ti-lock-open"></i> ' + (booster ? 'Ligar' : 'Abrir')) + '</button>' +
+    (v.operavel === 'registro' ? '<button class="btn sm" onclick="setor_marcarValv(' + v.id + ',\'NE\')" title="Não foi achado em campo: o isolamento procura os próximos"><i class="ti ti-search-off"></i> Não encontrado</button>' +
+      '<button class="btn sm" onclick="setor_marcarValv(' + v.id + ',\'NF\')" title="Achado, mas não fecha: o isolamento procura os próximos"><i class="ti ti-lock-x"></i> Não fecha</button>' : '') + '</div>';
+}
+// Popup do modo Usar: só identificação e simulação (sem os campos da calibração)
+function setor_popupValvUso(v) {
+  const st = setor_st(); st.ladosSel = null;
+  const p = v.props, booster = v.operavel === 'booster';
+  const o = booster && st.G.orient ? st.G.orient.get(v.id) : null;
+  const html = '<div style="min-width:220px"><b>' + (v.elem ? escHtml(v.elem.nome) : SETOR_ROTULO_OP[v.operavel] + (p.DN ? ' DN ' + escHtml(p.DN) : '')) + '</b>' +
+    (v.elem ? '<br><small>' + SETOR_ROTULO_OP[v.operavel] + (v.elem.dn ? ' DN ' + escHtml(v.elem.dn) : '') + '</small>' : '') +
+    (p.codigo ? '<br><small>' + escHtml(p.codigo) + '</small>' : '') +
+    '<br><small style="color:var(--text3)">' + v.ll[0].toFixed(6) + ', ' + v.ll[1].toFixed(6) + '</small>' +
+    (booster ? '<div style="font-size:11.5px;margin-top:4px">Sentido: ' + setor_txtSentido(o) + '</div>' : '') +
+    '<div style="margin-top:6px;border-top:1px solid var(--border);padding-top:5px;font-size:12px">' + setor_htmlSimValv(v) + '</div></div>';
+  L.popup({ offset: [0, -6] }).setLatLng(v.ll).setContent(html).openOn(mapSetor);
+  setor_desenharLados();
+}
+// Marca o registro como "não encontrado" (NE) ou "não fecha" (NF); '' volta a operar normal.
+// Se ele estava no último isolamento aplicado, refaz o isolamento: aparecem os próximos registros.
+function setor_marcarValv(vid, valor) {
+  const st = setor_st(); const v = st.G.pecas[vid]; const k = setor_chaveValv(v);
+  if (valor) st.estado[k] = valor; else delete st.estado[k];
+  mapSetor.closePopup();
+  setor_salvarLocal();
+  const ap = st.isoAplicado;
+  if (valor && ap && ap.fechar.includes(vid)) {
+    const iso = setor_iso(); iso.grupos = new Set(ap.grupos); st.modo = 'isolar';
+    toast((valor === 'NF' ? 'Não fecha' : 'Não encontrado') + ': veja em "Isolar trecho" os registros a fechar agora');
+  }
+  setor_recalcular(false, v.gs[0]);
+}
 function setor_alternarValv(vid) {
   const st = setor_st(); st.ladosSel = null;
   const v = st.G.pecas[vid];
+  if (setor_valvTravada(setor_estadoValv(v))) { toast('Registro marcado como não fecha / não encontrado. Desfaça no popup dele.'); return; }
   const k = setor_chaveValv(v);
   const novo = setor_estadoValv(v) === 'A' ? 'F' : 'A';
   if (novo === setor_estadoPadrao(v)) delete st.estado[k]; else st.estado[k] = novo;
@@ -17537,7 +17625,7 @@ function setor_voltarPadrao() {
   const st = setor_st();
   if (!Object.keys(st.estado).length) return;
   if (!confirm('Voltar todos os registros ao padrão (abertos, descargas fechadas)?')) return;
-  st.estado = {};
+  st.estado = {}; st.isoAplicado = null;
   setor_salvarLocal();
   setor_recalcular(false);
 }
@@ -17676,6 +17764,8 @@ function setor_isoDesenhar() {
       lg.addLayer(L.circleMarker(v.ll, { pane: 'paneSetorValv', renderer: st.rendMarcas, interactive: false, radius: 15, color: '#e03131', weight: 3, fill: false, dashArray: '4 3' })); });
     iso.r.descargas.forEach(id => { const v = st.G.pecas[id];
       lg.addLayer(L.circleMarker(v.ll, { pane: 'paneSetorValv', renderer: st.rendMarcas, interactive: false, radius: 15, color: '#1c7ed6', weight: 2, fill: false })); });
+    (iso.r.travados || []).forEach(id => { const v = st.G.pecas[id];
+      lg.addLayer(L.circleMarker(v.ll, { pane: 'paneSetorValv', renderer: st.rendMarcas, interactive: false, radius: 15, color: '#f08c00', weight: 3, fill: false })); });
   }
 }
 function setor_isoAplicar() {
@@ -17686,6 +17776,7 @@ function setor_isoAplicar() {
     if (setor_estadoPadrao(v) === 'F') delete st.estado[k]; else st.estado[k] = 'F';
   });
   const g0 = [...iso.grupos][0];
+  st.isoAplicado = { grupos: [...iso.grupos], fechar: iso.r.fechar.slice() };
   iso.grupos.clear(); iso.r = null; st.modo = '';
   setor_salvarLocal();
   setor_isoDesenhar();
@@ -17718,6 +17809,8 @@ function setor_isoCardHTML() {
   h += '<div style="font-size:11.5px;margin-top:6px"><span style="display:inline-block;width:14px;height:6px;background:#fab005;vertical-align:middle;border-radius:2px"></span> Trecho escolhido: <b>' + formatarExtensao(kmAlvo) + '</b> (' + iso.grupos.size + ' trecho' + (iso.grupos.size > 1 ? 's' : '') + ' entre registros)</div>';
   const r = iso.r;
   if (!r) return h + '</div>';
+  const htmlTrav = (r.travados && r.travados.length) ? '<div style="font-size:11.5px;color:#f08c00;margin-top:6px"><i class="ti ti-alert-triangle"></i> ' + r.travados.length + ' registro(s) não fecha(m) ou não foi(ram) encontrado(s): a área foi ampliada até os próximos registros.</div>' + setor_listaValvHTML(r.travados, '') : '';
+  h += htmlTrav;
   if (r.impossivel === 'origem') return h + '<div style="font-size:11.5px;color:var(--red);margin-top:6px">O trecho está ligado direto numa origem (reservatório, ETA ou entrada). Não há registro que o isole sem parar essa origem.</div></div>';
   if (r.alvoSemAgua) h += '<div style="font-size:11.5px;color:var(--text2);margin-top:4px">Esse trecho já está sem água na simulação atual.</div>';
   if (r.impossivel === 'sem_registro') h += '<div style="font-size:11.5px;color:var(--red);margin-top:4px">Não foi possível isolar só com registros: parte do trecho continua ligada a uma origem. Confira o cadastro perto dele.</div>';
@@ -17938,7 +18031,7 @@ async function setor_carregarElemDoc(forcar) {
   return st.elemDoc;
 }
 function setor_gravarDoc() {
-  const st = setor_st(); if (!st.cidadeId || !st.doc) return;
+  const st = setor_st(); if (!st.cidadeId || !st.doc || !setorPodeCalibrar()) return;
   st.doc.origens = st.origens.map(o => ({ nome: o.nome, tipo: o.tipo, lat: o.lat, lng: o.lng }));
   st.doc.tol = Object.assign({}, st.tol);
   const id = setor_docIdCidade(st.cidadeId);
@@ -17953,6 +18046,7 @@ function setor_gravarDoc() {
 }
 async function setor_gravarElemDoc() {
   const st = setor_st();
+  if (!setorPodeCalibrar()) return { ok: false };
   const dados = { elementos: st.elemDoc.elementos, arquivos: st.elemDoc.arquivos };
   setor_gravarLocalJSON('geofon_setor_doc_' + setor_docIdElem(), dados);
   const r = await setor_gravarBanco(setor_docIdElem(), dados);
@@ -18385,6 +18479,11 @@ function setor_htmlLados(kind, id) {
 }
 function setor_popupElem(eid) {
   const st = setor_st(); const e = st.elems.find(x => x.id === eid); if (!e) return;
+  if (!setor_emCalib()) {
+    st.ladosSel = null;
+    L.popup({ offset: [0, -8] }).setLatLng([e.lat, e.lng]).setContent('<div style="min-width:200px"><b>' + escHtml(e.nome) + '</b><br><small>' + SETOR_ROTULO_ELEM[e.tipo] + (e.sub ? ' · ' + escHtml(e.sub) : '') + '</small><br><small style="color:var(--text3)">' + e.lat.toFixed(6) + ', ' + e.lng.toFixed(6) + '</small></div>').openOn(mapSetor);
+    return;
+  }
   st.ladosSel = { kind: 'e', id: eid };
   const origem = e.tipo === 'reservatorio' || e.tipo === 'eta';
   let h = '<div style="min-width:240px"><b>' + escHtml(e.nome) + '</b><br><small>' + SETOR_ROTULO_ELEM[e.tipo] + (e.sub ? ' · ' + escHtml(e.sub) : '') + (e.cod ? ' · ' + escHtml(e.cod) : '') + '</small>' +
@@ -18414,7 +18513,7 @@ async function setor_ignorarElem(eid, ok) {
 function setor_iconeElem(e) {
   const cor = e.estado === 'ignorado' ? '#adb5bd' : e.tipo === 'eta' ? '#0b7285' : '#1864ab';
   const ic = e.tipo === 'eta' ? 'building-factory-2' : 'droplet-filled';
-  const aviso = (e.tipo === 'reservatorio' && e.estado !== 'ignorado' && !e.cal.confirmado) ? '<span style="position:absolute;top:-5px;right:-5px;width:11px;height:11px;border-radius:50%;background:#f08c00;border:1.5px solid #fff"></span>' : '';
+  const aviso = (setor_emCalib() && e.tipo === 'reservatorio' && e.estado !== 'ignorado' && !e.cal.confirmado) ? '<span style="position:absolute;top:-5px;right:-5px;width:11px;height:11px;border-radius:50%;background:#f08c00;border:1.5px solid #fff"></span>' : '';
   return L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 13],
     html: '<div style="position:relative;width:26px;height:26px;border-radius:6px;background:' + cor + ';border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);color:#fff;display:flex;align-items:center;justify-content:center"><i class="ti ti-' + ic + '" style="font-size:14px"></i>' + aviso + '</div>' });
 }
@@ -18440,11 +18539,13 @@ function setor_desenharLigacoes() {
   if (!st.camLig) { st.camLig = L.layerGroup().addTo(mapSetor); st.rendLig = L.svg({ pane: 'paneSetorValv' }); }
   st.camLig.clearLayers();
   const G = st.G, ver = G && G.ligs && mapSetor.getZoom() >= SETOR_LIG_ZOOM;
+  if (!setor_emCalib()) { setor_desenharPecasUso(ver); return; }
+  if (st.legLig && st.legLig._modo !== 'calib') { mapSetor.removeControl(st.legLigCtl); st.legLig = null; }
   if (!st.legLig) {
     const c = L.control({ position: 'bottomleft' });
     c.onAdd = () => { const d = L.DomUtil.create('div'); d.style.cssText = 'background:#fff;padding:6px 8px;border-radius:6px;font:12px sans-serif;box-shadow:0 1px 4px #0004;line-height:1.5;color:#222';
       d.innerHTML = '<b>Ligações da rede</b><br><span style="color:#00a651">━</span> ligado &nbsp;<span style="color:#00a651">┅</span> peça↔peça<br><span style="color:#ff8c00">━</span> cap/hidrante &nbsp;<span style="color:#1a1a1a">━</span> lado do registro<br><span style="color:#1565c0">━</span> religado à mão<br><span style="color:#e00000">┅</span> não juntou &nbsp;<span style="color:#e00000">○</span> ponta solta'; return d; };
-    c.addTo(mapSetor); st.legLig = c.getContainer();
+    c.addTo(mapSetor); st.legLig = c.getContainer(); st.legLig._modo = 'calib'; st.legLigCtl = c;
   }
   st.legLig.style.display = ver ? '' : 'none';
   if (!ver) return;
@@ -18469,6 +18570,28 @@ function setor_desenharLigacoes() {
     .bindPopup('<b>Ponta solta</b><br>' + setor_descLig(e) + '<br>não liga em nada a até ' + String(G.tol.r1).replace('.', ',') + ' m').addTo(st.camLig); });
 }
 
+// Modo Usar, a partir do zoom de rua: as peças do cadastro como pontos (tê, curva, luva...)
+// e o cap/hidrante como quadradinho laranja — sem as linhas de ligação.
+function setor_desenharPecasUso(ver) {
+  const st = setor_st(), G = st.G;
+  if (st.legLig && st.legLig._modo !== 'uso') { mapSetor.removeControl(st.legLigCtl); st.legLig = null; }
+  if (!st.legLig) {
+    const c = L.control({ position: 'bottomleft' });
+    c.onAdd = () => { const d = L.DomUtil.create('div'); d.style.cssText = 'background:#fff;padding:6px 8px;border-radius:6px;font:12px sans-serif;box-shadow:0 1px 4px #0004;line-height:1.5;color:#222';
+      d.innerHTML = '<span style="color:#495057">●</span> peça (tê, curva, luva…) &nbsp;<span style="color:#f08c00">■</span> cap / hidrante'; return d; };
+    c.addTo(mapSetor); st.legLig = c.getContainer(); st.legLig._modo = 'uso'; st.legLigCtl = c;
+  }
+  st.legLig.style.display = ver ? '' : 'none';
+  if (!ver) return;
+  const b = mapSetor.getBounds().pad(0.2);
+  G.pecas.forEach(p => {
+    if (p.operavel || p.neutra || p.tipo === 'insercao' || !b.contains(p.ll)) return;
+    const mk = p.terminal
+      ? L.marker(p.ll, { pane: 'paneSetorValv', keyboard: false, icon: L.divIcon({ className: '', iconSize: [9, 9], iconAnchor: [4.5, 4.5], html: '<div style="width:9px;height:9px;background:#f08c00;border:1.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.35)"></div>' }) })
+      : L.circleMarker(p.ll, { renderer: st.rendLig, pane: 'paneSetorValv', radius: 3, color: '#fff', weight: 1, fillColor: '#495057', fillOpacity: 1 });
+    mk.bindTooltip(setor_descLig(p), { direction: 'top' }).addTo(st.camLig);
+  });
+}
 function setor_desenharElems() {
   const st = setor_st(); if (!st.camadas) return;
   if (!st.camadas.elems) st.camadas.elems = L.layerGroup().addTo(mapSetor);
@@ -18476,6 +18599,7 @@ function setor_desenharElems() {
   (st.elems || []).forEach(e => {
     const origem = e.tipo === 'reservatorio' || e.tipo === 'eta';
     if (!origem && e.estado !== 'longe' && e.estado !== 'ignorado') return; // booster/macro/VRP na rede: o ícone é o da peça
+    if (!setor_emCalib() && (!origem || e.estado === 'ignorado')) return; // modo Usar: só reservatório/ETA em uso
     if (origem && e.lados && e.estado !== 'ignorado') e.lados.forEach((l, i) => {
       const p = (e.papeis || [])[i];
       lg.addLayer(L.polyline([[e.lat, e.lng], l.ll], { pane: 'paneSetorRede', renderer: st.rendRede, interactive: false, color: SETOR_COR_PAPEL[p] || '#868e96', weight: 2.5, dashArray: p === 'N' ? '2 5' : '5 4' }));
@@ -18882,21 +19006,72 @@ function setor_popupArrastavel(pp) {
 }
 function setor_nomesOrigens(c) { return [...new Set(c.origens.map(o => o.nome))]; }
 
-function setor_listaValvHTML(ids, vazio) {
+function setor_listaValvHTML(ids, vazio, extra) {
   const st = setor_st();
-  if (!ids.length) return '<div style="font-size:11.5px;color:var(--text3)">' + vazio + '</div>';
+  if (!ids.length) return vazio ? '<div style="font-size:11.5px;color:var(--text3)">' + vazio + '</div>' : '';
   return '<table class="data-table" style="width:100%;font-size:11.5px"><tbody>' + ids.map(id => {
-    const v = st.G.pecas[id], ab = setor_estadoValv(v) === 'A';
-    return '<tr><td><i class="ti ti-' + (ab ? 'lock-open' : 'lock') + '" style="color:' + (ab ? 'var(--green)' : 'var(--red)') + '"></i> ' + (v.elem ? escHtml(v.elem.nome) : SETOR_ROTULO_OP[v.operavel] + (v.props.DN ? ' DN ' + escHtml(v.props.DN) : '')) + (v.normal ? ' <small style="color:var(--blue)" title="situação normal ajustada no cadastro">N' + v.normal + '</small>' : '') +
-      '<br><small style="color:var(--text3)">' + v.ll[0].toFixed(6) + ', ' + v.ll[1].toFixed(6) + '</small></td>' +
+    const v = st.G.pecas[id], est = setor_estadoValv(v), trav = setor_valvTravada(est), ab = setor_valvAberta(v, est);
+    return '<tr><td><i class="ti ti-' + (trav ? 'alert-triangle' : ab ? 'lock-open' : 'lock') + '" style="color:' + (trav ? '#f08c00' : ab ? 'var(--green)' : 'var(--red)') + '"></i> ' + (v.elem ? escHtml(v.elem.nome) : SETOR_ROTULO_OP[v.operavel] + (v.props.DN ? ' DN ' + escHtml(v.props.DN) : '')) + (v.normal && setor_emCalib() ? ' <small style="color:var(--blue)" title="situação normal ajustada no cadastro">N' + v.normal + '</small>' : '') +
+      (trav ? ' <small style="color:#f08c00">' + (est === 'NF' ? 'não fecha' : 'não encontrado') + '</small>' : '') +
+      '<br><small style="color:var(--text3)">' + v.ll[0].toFixed(6) + ', ' + v.ll[1].toFixed(6) + '</small>' + (extra ? extra(v) : '') + '</td>' +
       '<td style="text-align:right;white-space:nowrap"><button class="btn sm" title="Ver no mapa" onclick="setor_irPara(' + v.ll[0] + ',' + v.ll[1] + ')"><i class="ti ti-focus-2"></i></button> ' +
-      '<button class="btn sm" title="' + (ab ? 'Fechar' : 'Abrir') + '" onclick="setor_alternarValv(' + v.id + ')"><i class="ti ti-' + (ab ? 'lock' : 'lock-open') + '"></i></button></td></tr>';
+      (trav ? '' : '<button class="btn sm" title="' + (ab ? 'Fechar' : 'Abrir') + '" onclick="setor_alternarValv(' + v.id + ')"><i class="ti ti-' + (ab ? 'lock' : 'lock-open') + '"></i></button>') + '</td></tr>';
   }).join('') + '</tbody></table>';
+}
+// Descargas abertas (estado efetivo) dentro de um conjunto de componentes; sem filtro = todas
+function setor_descargasAbertas(compId) {
+  const st = setor_st();
+  return st.G.valvulas.filter(v => v.operavel === 'descarga' && setor_valvAberta(v, setor_estadoValv(v)) && (compId == null || v.gs.some(g => st.R.compG[g] === compId))).map(v => v.id);
+}
+function setor_semAguaCardHTML() {
+  const st = setor_st();
+  const areas = st.areasSemAgua || [];
+  if (!areas.length) return '';
+  return '<div class="card" style="padding:10px 12px;margin-bottom:10px;border-left:4px solid ' + SETOR_COR_SEM_AGUA + '"><b style="font-size:12.5px;color:var(--red)"><i class="ti ti-droplet-off"></i> Sem água pelo fechamento (' + areas.length + ')</b>' +
+    areas.map((c, i) => {
+      const dAb = setor_descargasAbertas(c.id);
+      const dTot = st.G.valvulas.filter(v => v.operavel === 'descarga' && v.gs.some(g => st.R.compG[g] === c.id)).length;
+      return '<div style="border-top:1px solid var(--border);padding:6px 0;font-size:11.5px"><div style="display:flex;justify-content:space-between;align-items:center"><b>Área ' + (i + 1) + ': ' + formatarExtensao(c.km) + ' · ' + (c.geo ? c.areaHa.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' ha' : 'calculando a área…') + '</b>' +
+        '<button class="btn sm" title="Ver no mapa" onclick="setor_selecionarSetor(' + c.id + ')"><i class="ti ti-focus-2"></i></button></div>' +
+        (c.registrosCausa.length ? '<div style="color:var(--text2)">Fechado: ' + c.registrosCausa.map(v => SETOR_ROTULO_OP[v.operavel] + (v.props.DN ? ' DN ' + escHtml(v.props.DN) : '')).join(', ') + '</div>' : '') +
+        '<div style="margin-top:2px;color:' + (dAb.length ? 'var(--blue)' : 'var(--text2)') + '"><i class="ti ti-arrow-big-down-lines"></i> Descargas abertas: <b>' + dAb.length + '</b>' + (dTot ? ' de ' + dTot + ' na área' : ' (nenhuma descarga cadastrada na área)') + '</div>' +
+        (dAb.length ? setor_listaValvHTML(dAb, '') : '') + '</div>';
+    }).join('') +
+    '<div style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:11.5px;flex-wrap:wrap">Faixa em volta do tubo <input value="' + (st.largAreaSemAgua || 30) + '" onchange="setor_mudarLargAreaSemAgua(this.value)" style="width:44px;padding:2px 4px;font-size:11.5px"> m' +
+    '<button class="btn sm" onclick="setor_baixarAreasSemAguaKML()"><i class="ti ti-download"></i> KML</button></div></div>';
+}
+function setor_descargasCardHTML() {
+  const st = setor_st();
+  const ids = setor_descargasAbertas(null);
+  const nota = (v) => {
+    const c = st.R.comps[st.R.compG[v.gs[0]]];
+    if (!c) return '';
+    if (c.situacao === 'agua') return '<br><small style="color:var(--red)">em rede com água (está perdendo água)</small>';
+    const i = (st.areasSemAgua || []).indexOf(c);
+    return '<br><small style="color:var(--text2)">' + (i >= 0 ? 'esvazia a área ' + (i + 1) + ' sem água' : 'em rede sem água') + '</small>';
+  };
+  return '<div class="card" style="padding:10px 12px;margin-bottom:10px;border-left:4px solid #1c7ed6"><b style="font-size:12.5px"><i class="ti ti-arrow-big-down-lines"></i> Descargas abertas (' + ids.length + ')</b>' +
+    setor_listaValvHTML(ids, 'Nenhuma descarga aberta. Clique numa descarga (seta) no mapa para abrir na simulação.', nota) + '</div>';
+}
+function setor_simCardHTML() {
+  const st = setor_st(), G = st.G;
+  const fech = G.valvulas.filter(v => !setor_valvAberta(v, setor_estadoValv(v)) && setor_estadoPadrao(v) === 'A').length;
+  const trav = G.valvulas.filter(v => setor_valvTravada(setor_estadoValv(v))).length;
+  return '<div class="card" style="padding:10px 12px;margin-bottom:10px"><b style="font-size:12.5px"><i class="ti ti-adjustments"></i> Simulação</b>' +
+    '<div style="font-size:11.5px;margin-top:4px">' + fech + ' registro(s) fechado(s)' + (trav ? ' · ' + trav + ' não fecha / não encontrado' : '') + '.</div>' +
+    '<div style="font-size:10.5px;color:var(--text3)">A simulação fica só neste computador e não muda nada no campo.</div>' +
+    (Object.keys(st.estado).length ? '<button class="btn sm" style="margin-top:4px" onclick="setor_voltarPadrao()"><i class="ti ti-restore"></i> Voltar ao padrão</button>' : '') + '</div>';
 }
 
 function setor_render() {
   const st = setor_st();
   const el = document.getElementById('setor-corpo'); if (!el) return;
+  const mb = document.getElementById('setor-modo-bar');
+  if (mb) {
+    const cal = setor_emCalib();
+    const bt = (on, val, ic, txt) => '<button class="btn sm' + (on ? ' primary' : '') + '" style="flex:1" onclick="setor_trocarModo(' + val + ')"><i class="ti ti-' + ic + '"></i> ' + txt + '</button>';
+    mb.innerHTML = setorPodeCalibrar() ? '<div style="display:flex;gap:4px;margin-bottom:8px">' + bt(!cal, 'false', 'player-play', 'Usar') + bt(cal, 'true', 'adjustments-alt', 'Calibrar') + '</div>' : '';
+  }
   const btnOrig = document.getElementById('setor-btn-origem');
   if (btnOrig) btnOrig.classList.toggle('primary', st.modo === 'origem');
   if (!st.G) {
@@ -18908,8 +19083,8 @@ function setor_render() {
   const comAgua = R.comps.filter(c => c.situacao === 'agua').reduce((s, c) => s + c.km, 0);
   const kmFech = R.comps.filter(c => c.situacao === 'fechamento').reduce((s, c) => s + c.km, 0);
   const kmCad = R.comps.filter(c => c.situacao === 'cadastro').reduce((s, c) => s + c.km, 0);
-  const fechados = G.valvulas.filter(v => setor_estadoValv(v) === 'F' && setor_estadoPadrao(v) === 'A').length;
-  const descAbertas = G.valvulas.filter(v => setor_estadoValv(v) === 'A' && setor_estadoPadrao(v) === 'F').length;
+  const fechados = G.valvulas.filter(v => !setor_valvAberta(v, setor_estadoValv(v)) && setor_estadoPadrao(v) === 'A').length;
+  const descAbertas = G.valvulas.filter(v => setor_valvAberta(v, setor_estadoValv(v)) && setor_estadoPadrao(v) === 'F').length;
   const contaOp = {}; G.valvulas.forEach(v => { contaOp[v.operavel] = (contaOp[v.operavel] || 0) + 1; });
   document.getElementById('setor-resumo').innerHTML =
     '<div style="font-size:12px;line-height:1.6">' + G.tubos.length.toLocaleString('pt-BR') + ' trechos · ' + formatarExtensao(totKm) + ' · ' + G.pecas.length.toLocaleString('pt-BR') + ' peças<br>' +
@@ -18924,11 +19099,17 @@ function setor_render() {
     '<br><small style="color:var(--text3)">Grafo ' + st.msGrafo + ' ms · cálculo ' + st.msCalc + ' ms</small>' +
     (!st.temConexoes ? '<div style="color:var(--red);margin-top:4px">Esta rede não tem peças (registros, tês...). Suba a rede pelo DXF para usar a setorização.</div>' : '') + '</div>';
 
+  // Modo Usar: só resumo, Isolar trecho, Sem água pelo fechamento, Descargas abertas e Simulação
+  if (!setor_emCalib()) {
+    el.innerHTML = setor_isoCardHTML() + setor_semAguaCardHTML() + setor_descargasCardHTML() + setor_simCardHTML();
+    return;
+  }
   // Isolar trecho (Fase 2)
   let h = setor_moverCardHTML() + setor_ligarCardHTML() + setor_isoCardHTML();
   // Áreas sem água pelos fechamentos
   const areas = st.areasSemAgua || [];
-  if (areas.length) {
+  h += setor_semAguaCardHTML();
+  if (false) {
     h += '<div class="card" style="padding:10px 12px;margin-bottom:10px;border-left:4px solid ' + SETOR_COR_SEM_AGUA + '"><b style="font-size:12.5px;color:var(--red)"><i class="ti ti-droplet-off"></i> Sem água pelo fechamento (' + areas.length + ')</b>' +
       areas.map((c, i) => '<div style="border-top:1px solid var(--border);padding:6px 0;font-size:11.5px"><div style="display:flex;justify-content:space-between;align-items:center"><b>Área ' + (i + 1) + ': ' + formatarExtensao(c.km) + ' · ' + (c.geo ? c.areaHa.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' ha' : 'calculando a área…') + '</b>' +
         '<button class="btn sm" title="Ver no mapa" onclick="setor_selecionarSetor(' + c.id + ')"><i class="ti ti-focus-2"></i></button></div>' +

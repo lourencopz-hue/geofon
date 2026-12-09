@@ -10,9 +10,8 @@
 <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.20.1/dist/leaflet-geoman.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6.5.0/turf.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.20.1/dist/leaflet-geoman.min.js"></script>
 <script src="https://unpkg.com/tokml@0.4.0/tokml.js"></script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css">
@@ -1370,38 +1369,6 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
             </div>
           </div>
 
-          <!-- Card temporário — só aparece para a conta DIPEO (ver verificarBotaoMigracaoSetores).
-               Remover depois que a migração multi-setor for executada em produção. -->
-          <div class="card" id="card-migracao-setores" style="margin-top:12px;border-color:var(--purple);display:none">
-            <div class="field">
-              <label style="color:var(--purple)"><i class="ti ti-git-branch"></i> Migração multi-setor (Fase 1 — temporário)</label>
-              <p style="font-size:11.5px;color:var(--text2);margin-bottom:10px">
-                Prepara a estrutura de dados para os 4 setores (SEPES/SEPEN/SEPEM/SEPEO): marca tudo que já existe como setor SEPES, separa as configurações gerais por setor e cria os 3 setores novos vazios. Rodar só UMA VEZ, com calma, antes de seguir para a Fase 2.
-              </p>
-              <button class="btn primary" id="btn-migrar-setores" onclick="rodarMigracaoMultiSetor()">
-                <i class="ti ti-arrow-forward-up"></i> Rodar migração multi-setor
-              </button>
-              <p id="status-migracao-setores" style="font-size:11.5px;color:var(--text2);margin-top:8px"></p>
-            </div>
-            <!-- Diagnóstico do incidente da migração (2026-11-23) — SÓ LEITURA, não grava nada.
-                 Temporário: remover junto com o card quando o incidente estiver resolvido. -->
-            <div class="field" style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px">
-              <label style="color:var(--purple)"><i class="ti ti-stethoscope"></i> Diagnóstico do incidente (só leitura)</label>
-              <p style="font-size:11.5px;color:var(--text2);margin-bottom:10px">
-                Lê o banco e lista o que a falha de 18/09 pode ter afetado: vazamentos substituídos, cidade SID duplicada, DMCs sem dados, telefones fictícios, tipos e serviços. Não altera nenhum dado.
-              </p>
-              <button class="btn" onclick="rodarDiagnosticoIncidente()"><i class="ti ti-search"></i> Rodar diagnóstico</button>
-              <button class="btn" id="btn-copiar-diagnostico" style="display:none" onclick="copiarDiagnosticoIncidente()"><i class="ti ti-copy"></i> Copiar relatório</button>
-              <div style="margin-top:12px;border-top:1px dashed var(--border);padding-top:10px">
-                <label style="color:var(--purple)"><i class="ti ti-tool"></i> Aplicar correções do incidente</label>
-                <p style="font-size:11.5px;color:var(--text2);margin:4px 0 8px">
-                  Mostra a lista exata do que vai mudar e só grava depois que você confirmar. Corrige: SID duplicada, textos dos serviços 5110/5811, contadores de numeração e vazamento sem setor.
-                </p>
-                <button class="btn primary" onclick="aplicarCorrecoesIncidente()"><i class="ti ti-check"></i> Aplicar correções</button>
-              </div>
-              <pre id="saida-diagnostico" style="display:none;white-space:pre-wrap;font-size:11px;max-height:480px;overflow:auto;background:var(--bg2,#f4f4f4);padding:10px;border-radius:6px;margin-top:10px"></pre>
-            </div>
-          </div>
         </div>
       </div>
     </div>
@@ -2685,22 +2652,11 @@ function aplicarPermissoesUI() {
   if (tabManage) tabManage.classList.toggle('hidden', role === 'tecnico');
   if (tabEditorDMC) tabEditorDMC.classList.toggle('hidden', role === 'tecnico');
   if (tabCampanhas) tabCampanhas.classList.toggle('hidden', role === 'tecnico');
-  verificarBotaoMigracaoSetores();
   editorDMC_aplicarEscopoUI(); // (Fase 4) escopo do Supervisor no Editor de DMC
   macro_aplicarVisibilidade(); // aba Macromedição (só DIPEO ou setor com o recurso 'macromedicao')
   setor_aplicarVisibilidade(); // aba Setorização (protótipo — só DIPEO)
 }
 
-// Pré-seleciona a cidade/equipe do técnico no formulário de registro, travando a troca
-// Nota: a restrição de cidade do técnico foi substituída pela sugestão automática via GPS
-// (ver sugerirCidadePorGPS). O campo "reg-cidade" da tela Registrar é sempre travado, pois
-// reflete o ponto já criado — não faz mais sentido reaplicar aqui. Mantida só para "quick-cidade"
-// no caso de cidades sem boa cobertura de GPS, se necessário ajustar no futuro.
-function aplicarRestricaoTecnico() {
-  // Intencionalmente vazio por ora — a pré-seleção de cidade no registro rápido
-  // já é feita via GPS (sugerirCidadePorGPS), que é mais confiável para equipes
-  // que atendem múltiplas cidades.
-}
 
 function atualizarUserMenu() {
   const u = S.user, d = S.userDoc;
@@ -2717,333 +2673,11 @@ function atualizarUserMenu() {
 // ================================================================
 // MULTI-SETOR (Fase 1) — migração dos dados existentes
 // ================================================================
-// Card temporário em Configurações → Configurações gerais, visível só para a conta
-// pessoal do Lourenço (hoje ainda sem o papel formal DIPEO — isso é Fase 3). Depois que
-// a migração for executada em produção, este card e as duas funções abaixo podem ser
-// removidos com segurança do código (a migração é feita para nunca rodar duas vezes).
+// A migração foi executada em 18/09/2026 (meta/migracaoSetores.concluida). O cartão
+// temporário dela e as ferramentas de diagnóstico/correção do incidente foram removidos em
+// 09/12/2026 (auditoria, limpeza); ficaram no histórico do GitHub (antes do commit da limpeza).
+// EMAIL_DIPEO continua: identifica a conta DIPEO em várias telas.
 const EMAIL_DIPEO = 'lourencopz@gmail.com';
-
-async function verificarBotaoMigracaoSetores() {
-  const card = document.getElementById('card-migracao-setores');
-  if (!card) return;
-  if (S.user?.email !== EMAIL_DIPEO) { card.style.display = 'none'; return; }
-  card.style.display = '';
-  const status = document.getElementById('status-migracao-setores');
-  const btn = document.getElementById('btn-migrar-setores');
-  try {
-    const snap = await window.FB.getDoc(window.FB.doc(window.FB.db, 'meta', 'migracaoSetores'));
-    if (snap.exists() && snap.data().concluida) {
-      if (status) status.textContent = '✓ Migração já foi executada em ' + (snap.data().executadaEm?.toDate ? snap.data().executadaEm.toDate().toLocaleString('pt-BR') : '—') + '.';
-      if (btn) btn.disabled = true;
-    }
-  } catch(e) { console.warn('Erro ao checar status da migração multi-setor:', e); }
-}
-
-// Marca TODOS os documentos existentes nas 9 coleções como setor SEPES, separa
-// meta/config em meta/config_SEPES + 3 configs vazios (SEPEN/SEPEM/SEPEO), e cria os 4
-// documentos setores/{SEPES,SEPEN,SEPEM,SEPEO} (feature flags, começam sem nenhum
-// recurso habilitado). Idempotente: se já rodou uma vez (meta/migracaoSetores.concluida),
-// recusa rodar de novo.
-// ================================================================
-// DIAGNÓSTICO DO INCIDENTE DA MIGRAÇÃO (2026-11-23) — SÓ LEITURA
-// ================================================================
-// Lê TODAS as coleções sem filtro de setor (inclui cancelados/removidos) e monta um
-// relatório em texto. Nenhuma gravação. Temporário — remover quando o incidente fechar.
-const WA_FICTICIOS = /554899999\d{4}/;
-const SEED_TIPOS = ['tipo_ramal','tipo_rede','tipo_adutora','tipo_subadut','tipo_conexao','tipo_hidrante','tipo_valvula','tipo_cavalete'];
-const SEED_SERVICOS = ['srv_5110','srv_5811'];
-function _dataTs(t) {
-  if (!t) return null;
-  if (t.toDate) return t.toDate();
-  if (typeof t === 'number') return new Date(t);
-  if (t.seconds) return new Date(t.seconds * 1000);
-  return null;
-}
-function _fmt(d) { return d ? d.toLocaleString('pt-BR') : '—'; }
-async function rodarDiagnosticoIncidente() {
-  if (S.user?.email !== EMAIL_DIPEO) return;
-  const out = document.getElementById('saida-diagnostico');
-  out.style.display = ''; out.textContent = 'Lendo o banco... (pode levar alguns segundos)';
-  const { db, doc, getDoc, getDocs, collection } = window.FB;
-  const L = [];
-  try {
-    const [mig, seqSnap, cidSnap, eqSnap, leakSnap, campSnap, tipoSnap, srvSnap] = await Promise.all([
-      getDoc(doc(db,'meta','migracaoSetores')), getDoc(doc(db,'meta','sequencias')),
-      getDocs(collection(db,'cidades')), getDocs(collection(db,'equipes')),
-      getDocs(collection(db,'leaks')), getDocs(collection(db,'campanhas')),
-      getDocs(collection(db,'tiposVazamento')), getDocs(collection(db,'servicos'))
-    ]);
-    const corte = _dataTs(mig.exists() ? mig.data().executadaEm : null) || new Date('2026-09-19T03:00:00Z');
-    L.push('DIAGNÓSTICO DO INCIDENTE — gerado em ' + _fmt(new Date()));
-    L.push('Data de corte (migração executada): ' + _fmt(corte));
-    L.push('');
-
-    // ---------- 1. Vazamentos ----------
-    const leaks = leakSnap.docs.map(d => ({ _docId: d.id, ...d.data() }));
-    L.push('=== 1. VAZAMENTOS (' + leaks.length + ' documentos no banco, incluindo cancelados) ===');
-    const porCidade = {};
-    for (const l of leaks) {
-      const m = /-VAZ(\d+)$/.exec(l._docId);
-      const n = m ? parseInt(m[1],10) : null;
-      const c = l.cidade || '?';
-      (porCidade[c] = porCidade[c] || []).push({ ...l, _n: n, _cri: _dataTs(l.criadoEm) });
-    }
-    const seq = seqSnap.exists() ? seqSnap.data() : {};
-    let totalProvaveis = 0, totalRepetidos = 0;
-    for (const c of Object.keys(porCidade).sort()) {
-      const lista = porCidade[c];
-      const antes = lista.filter(l => !l._cri || l._cri < corte);
-      const depois = lista.filter(l => l._cri && l._cri >= corte);
-      const maxAntes = Math.max(0, ...antes.map(l => l._n || 0));
-      const maxTotal = Math.max(0, ...lista.map(l => l._n || 0));
-      L.push('');
-      L.push('Cidade ' + c + ': ' + antes.length + ' antes do corte, ' + depois.length + ' depois | maior nº antes: VAZ' + maxAntes + ' | maior nº hoje: VAZ' + maxTotal + ' | contador no banco: ' + (seq[c] ?? '(ausente)'));
-      for (const l of depois.filter(l => l._n && l._n <= maxAntes).sort((a,b)=>a._n-b._n)) {
-        const outro = antes.find(a => a._n === l._n);
-        if (outro) {
-          totalRepetidos++;
-          L.push('   • ' + l._docId + ' (criado ' + _fmt(l._cri) + ') reusou o nº ' + l._n + ', mas o antigo com esse nº é de outra equipe (' + outro._docId + ') e ainda existe — sem perda.');
-        } else {
-          totalProvaveis++;
-          L.push('   ⚠ ' + l._docId + ' (criado ' + _fmt(l._cri) + ', DMC ' + (l.dmc||'—') + ') — PROVAVELMENTE SUBSTITUIU um vazamento antigo com o mesmo número.');
-        }
-      }
-    }
-    L.push('');
-    L.push('Resumo vazamentos: ' + totalProvaveis + ' provável(is) substituição(ões); ' + totalRepetidos + ' número(s) repetido(s) sem perda.');
-    const semSetor = leaks.filter(l => !l.setor).length;
-    if (semSetor) L.push('Atenção: ' + semSetor + ' vazamento(s) sem campo setor (não aparecem no app).');
-    L.push('');
-
-    // ---------- 2. Cidades ----------
-    const cidades = cidSnap.docs.map(d => ({ _docId: d.id, ...d.data() }));
-    L.push('=== 2. CIDADES (' + cidades.length + ' no banco) ===');
-    for (const c of cidades.sort((a,b)=>a._docId.localeCompare(b._docId))) {
-      const was = [].concat(c.wa || []);
-      const fict = was.filter(w => WA_FICTICIOS.test(String(w)));
-      const flags = [];
-      if (c.removida) flags.push('removida');
-      if (!c.setor) flags.push('SEM SETOR');
-      if (fict.length) flags.push('WHATSAPP FICTÍCIO: ' + fict.join(', '));
-      L.push('• ' + c._docId + ' — ' + (c.nome||'?') + (flags.length ? '  [' + flags.join(' | ') + ']' : ''));
-      if (['CIA','ICA','FQA','SID'].includes(c._docId)) {
-        for (const d0 of (c.dmcs || [])) {
-          const d = normalizarDMC(d0);
-          const falta = ['sigla','situacao','ligacoes','extensaoRede','codigoGis'].filter(k => d[k] === null || d[k] === '' || d[k] === undefined);
-          L.push('     DMC "' + d.nome + '"' + (falta.length ? ' — sem: ' + falta.join(', ') : ' — completo'));
-        }
-      }
-    }
-    const sid = cidades.find(c => c._docId === 'SID');
-    const srs = cidades.find(c => c._docId === 'SRS');
-    if (sid && !sid.removida && srs) {
-      L.push('⚠ SID está ativa ao mesmo tempo que SRS (duplicada).');
-      const lSid = leaks.filter(l => l.cidade === 'SID');
-      const cSid = campSnap.docs.map(d=>d.data()).filter(x => x.cidade === 'SID');
-      L.push('   Vazamentos com cidade SID: ' + lSid.length + (lSid.length ? ' → ' + lSid.map(l=>l._docId).join(', ') : ''));
-      L.push('   Campanhas com cidade SID: ' + cSid.length + (cSid.length ? ' → ' + cSid.map(x=>x.id + ' (' + _fmt(_dataTs(x.iniciadoEm)) + ')').join(', ') : ''));
-    }
-    L.push('');
-
-    // ---------- 3. Equipes ----------
-    L.push('=== 3. EQUIPES (' + eqSnap.size + ' no banco) ===');
-    for (const d of eqSnap.docs.sort((a,b)=>a.id.localeCompare(b.id))) {
-      const e = d.data();
-      const flags = [];
-      if (e.removida) flags.push('removida');
-      if (WA_FICTICIOS.test(String(e.wa||''))) flags.push('WHATSAPP FICTÍCIO: ' + e.wa);
-      L.push('• ' + d.id + ' — ' + (e.nome||'?') + ' (cidade ' + (e.cidade||'—') + ')' + (flags.length ? '  [' + flags.join(' | ') + ']' : ''));
-    }
-    L.push('');
-
-    // ---------- 4. Tipos e serviços ----------
-    L.push('=== 4. TIPOS DE VAZAMENTO (' + tipoSnap.size + ') ===');
-    for (const d of tipoSnap.docs) {
-      const t = d.data();
-      L.push('• ' + d.id + ' — ' + (t.nome||'?') + ' | serviço padrão: ' + (t.servicoPadrao||'—') + (t.removido ? ' [removido]' : '') + (SEED_TIPOS.includes(d.id) ? ' [lista de exemplo do código]' : ' [cadastrado por vocês]'));
-    }
-    L.push('');
-    L.push('=== 5. CÓDIGOS DE SERVIÇO (' + srvSnap.size + ') ===');
-    for (const d of srvSnap.docs) {
-      const v = d.data();
-      L.push('• ' + d.id + ' — ' + (v.codigo||'?') + ' ' + (v.descricao||'') + (v.removido ? ' [removido]' : '') + (SEED_SERVICOS.includes(d.id) ? ' [lista de exemplo do código]' : ' [cadastrado por vocês]'));
-    }
-    // Serviços usados nos vazamentos que não existem mais na lista atual (pista de serviço perdido)
-    const textosServ = new Set(srvSnap.docs.map(d => { const v=d.data(); return (v.codigo||'') + ' - ' + (v.descricao||''); }));
-    const usados = {};
-    for (const l of leaks) if (l.servico && !textosServ.has(l.servico)) usados[l.servico] = (usados[l.servico]||0) + 1;
-    const tiposAtuais = new Set(tipoSnap.docs.map(d => d.data().nome));
-    const tiposUsados = {};
-    for (const l of leaks) if (l.tipo && !tiposAtuais.has(l.tipo)) tiposUsados[l.tipo] = (tiposUsados[l.tipo]||0) + 1;
-    if (Object.keys(usados).length || Object.keys(tiposUsados).length) {
-      L.push('');
-      L.push('Usados em vazamentos mas AUSENTES das listas atuais (provavelmente perdidos):');
-      for (const [k,v] of Object.entries(tiposUsados)) L.push('   tipo "' + k + '" — ' + v + ' vazamento(s)');
-      for (const [k,v] of Object.entries(usados)) L.push('   serviço "' + k + '" — ' + v + ' vazamento(s)');
-    }
-    out.textContent = L.join('\n');
-    document.getElementById('btn-copiar-diagnostico').style.display = '';
-  } catch(e) {
-    console.error(e);
-    out.textContent = 'Erro ao rodar o diagnóstico: ' + (e.message || e);
-  }
-}
-function copiarDiagnosticoIncidente() {
-  const txt = document.getElementById('saida-diagnostico').textContent;
-  navigator.clipboard.writeText(txt).then(() => toast('Relatório copiado'), () => toast('Não consegui copiar — selecione o texto manualmente'));
-}
-
-// ================================================================
-// CORREÇÕES DO INCIDENTE (2026-11-23) — grava só com merge:true, após confirmação
-// ================================================================
-const TEXTO_SERVICOS_ORIGINAIS = {
-  srv_5110: 'RA CONS. ORIGINADO GEOFONAMENTO',
-  srv_5811: 'RA CONS. RAMAL ORIGINADO GEOFONAMENTO POR LOGRADOURO'
-};
-async function aplicarCorrecoesIncidente() {
-  if (S.user?.email !== EMAIL_DIPEO) return;
-  const out = document.getElementById('saida-diagnostico');
-  out.style.display = ''; out.textContent = 'Montando a lista de correções...';
-  const { db, doc, getDoc, getDocs, collection, setDoc } = window.FB;
-  try {
-    const [seqSnap, cidSnap, leakSnap, srvSnap] = await Promise.all([
-      getDoc(doc(db,'meta','sequencias')), getDocs(collection(db,'cidades')),
-      getDocs(collection(db,'leaks')), getDocs(collection(db,'servicos'))
-    ]);
-    const plano = [];   // { desc, ref:[col,id], dados }
-    const avisos = [];
-
-    // 1. SID duplicada (só se SRS existir e nenhum vazamento usar SID)
-    const sid = cidSnap.docs.find(d => d.id === 'SID');
-    const srs = cidSnap.docs.find(d => d.id === 'SRS');
-    const leaks = leakSnap.docs.map(d => ({ _id: d.id, ...d.data() }));
-    if (sid && srs && !sid.data().removida) {
-      const usando = leaks.filter(l => l.cidade === 'SID').length;
-      if (usando) avisos.push('SID NÃO foi ocultada: ' + usando + ' vazamento(s) usam SID.');
-      else plano.push({ desc: 'Ocultar a cidade SID (Siderópolis duplicada — a válida é SRS)', ref: ['cidades','SID'], dados: { removida: true } });
-    }
-
-    // 2. Textos dos serviços
-    for (const [id, descricao] of Object.entries(TEXTO_SERVICOS_ORIGINAIS)) {
-      const d = srvSnap.docs.find(x => x.id === id);
-      if (d && d.data().descricao !== descricao) {
-        plano.push({ desc: 'Serviço ' + id + ': "' + d.data().descricao + '" → "' + descricao + '"', ref: ['servicos', id], dados: { descricao } });
-      }
-    }
-
-    // 3. Contadores de numeração — só sobe, nunca desce
-    const seq = seqSnap.exists() ? seqSnap.data() : {};
-    const maior = {};
-    for (const l of leaks) {
-      const m = /^([A-Z]+)-.*-VAZ(\d+)$/.exec(l._id);
-      if (m) maior[m[1]] = Math.max(maior[m[1]] || 0, parseInt(m[2],10));
-    }
-    const novosSeq = {};
-    for (const [c, n] of Object.entries(maior)) if ((seq[c] || 0) < n) novosSeq[c] = n;
-    if (Object.keys(novosSeq).length) {
-      plano.push({
-        desc: 'Contadores de numeração: ' + Object.entries(novosSeq).map(([c,n]) => c + ' ' + (seq[c] ?? '—') + '→' + n).join(', '),
-        ref: ['meta','sequencias'], dados: novosSeq
-      });
-    }
-
-    // 4. Vazamento sem setor — só corrige se for um vazamento completo (tem cidade e coordenadas)
-    for (const l of leaks.filter(l => !l.setor)) {
-      const completo = l.cidade && typeof l.lat === 'number' && typeof l.lng === 'number';
-      if (completo) plano.push({ desc: 'Vazamento ' + l._id + ' sem setor → SEPES (cidade ' + l.cidade + ', criado ' + _fmt(_dataTs(l.criadoEm)) + ')', ref: ['leaks', l._id], dados: { setor: 'SEPES' } });
-      else avisos.push('Documento ' + l._id + ' sem setor NÃO foi alterado: está incompleto (campos: ' + Object.keys(l).filter(k=>k!=='_id').join(', ') + ') — provavelmente um resto de gravação parcial, não um vazamento real.');
-    }
-
-    const linhas = ['CORREÇÕES — ' + _fmt(new Date()), ''];
-    if (!plano.length) linhas.push('Nada a corrigir — tudo já está certo.');
-    plano.forEach((p, i) => linhas.push((i+1) + '. ' + p.desc));
-    if (avisos.length) { linhas.push(''); linhas.push('Avisos:'); avisos.forEach(a => linhas.push('  • ' + a)); }
-    out.textContent = linhas.join('\n');
-    document.getElementById('btn-copiar-diagnostico').style.display = '';
-    if (!plano.length) return;
-
-    if (!confirm('Aplicar estas ' + plano.length + ' correção(ões)? A lista completa está na tela.\n\n' + plano.map((p,i)=>(i+1)+'. '+p.desc).join('\n'))) {
-      out.textContent += '\n\nCancelado — nada foi gravado.';
-      return;
-    }
-    const resultado = [];
-    for (const p of plano) {
-      try {
-        await setDoc(doc(db, p.ref[0], p.ref[1]), p.dados, { merge: true });
-        resultado.push('✓ ' + p.desc);
-      } catch(e) {
-        resultado.push('✗ FALHOU: ' + p.desc + ' — ' + (e.message || e));
-      }
-    }
-    out.textContent += '\n\nRESULTADO:\n' + resultado.join('\n');
-    toast('Correções aplicadas — veja o resultado na tela');
-  } catch(e) {
-    console.error(e);
-    out.textContent = 'Erro: ' + (e.message || e);
-  }
-}
-
-async function rodarMigracaoMultiSetor() {
-  if (S.user?.email !== EMAIL_DIPEO) return;
-  const btn = document.getElementById('btn-migrar-setores');
-  const status = document.getElementById('status-migracao-setores');
-  const { db, doc, getDoc, setDoc, getDocs, collection, writeBatch, serverTimestamp } = window.FB;
-
-  const marcador = await getDoc(doc(db, 'meta', 'migracaoSetores'));
-  if (marcador.exists() && marcador.data().concluida) {
-    toast('Migração já foi executada antes.');
-    return;
-  }
-  if (!confirm('Isso vai marcar todos os dados existentes como setor SEPES, separar as configurações gerais por setor e criar os setores SEPEN/SEPEM/SEPEO vazios.\n\nDeve ser rodado UMA ÚNICA VEZ. Continuar?')) return;
-
-  if (btn) btn.disabled = true;
-  if (status) status.textContent = 'Migrando... não feche nem recarregue a página.';
-  toast('Migrando dados para o modelo multi-setor...');
-
-  try {
-    const COLECOES = ['usuarios','cidades','equipes','leaks','campanhas','camadas','tiposVazamento','servicos','geofones'];
-    let totalDocs = 0;
-    for (const nomeColecao of COLECOES) {
-      const snap = await getDocs(collection(db, nomeColecao));
-      const pendentes = snap.docs.filter(d => d.data().setor === undefined);
-      for (let i = 0; i < pendentes.length; i += 400) {
-        const lote = pendentes.slice(i, i + 400);
-        const batch = writeBatch(db);
-        lote.forEach(d => batch.update(d.ref, { setor: 'SEPES' }));
-        await batch.commit();
-        totalDocs += lote.length;
-      }
-      if (status) status.textContent = `Migrando... ${nomeColecao} concluído (${totalDocs} documento(s) até agora).`;
-    }
-
-    // meta/config -> meta/config_SEPES (copia o que já existe hoje)
-    const configAtual = await getDoc(doc(db, 'meta', 'config'));
-    if (configAtual.exists()) {
-      await setDoc(doc(db, 'meta', 'config_SEPES'), configAtual.data());
-    }
-    // Configs vazios dos outros 3 setores — cada um configura o próprio WhatsApp/
-    // exibição/cores de forma independente a partir de agora.
-    for (const s of ['SEPEN','SEPEM','SEPEO']) {
-      await setDoc(doc(db, 'meta', 'config_' + s), {});
-    }
-
-    // Documento de cada setor (feature flags) — nenhum recurso habilitado por padrão.
-    for (const s of ['SEPES','SEPEN','SEPEM','SEPEO']) {
-      await setDoc(doc(db, 'setores', s), { recursosHabilitados: [] });
-    }
-
-    await setDoc(doc(db, 'meta', 'migracaoSetores'), { concluida:true, executadaEm: serverTimestamp(), executadaPor: S.user?.email||'' });
-
-    if (status) status.textContent = `✓ Migração concluída! ${totalDocs} documento(s) atualizado(s). Recarregue a página.`;
-    toast(`✓ Migração concluída! ${totalDocs} documento(s) atualizado(s).`);
-    alert('Migração concluída. Recarregue a página para continuar usando o app normalmente.');
-  } catch(err) {
-    console.error('Erro na migração multi-setor:', err);
-    if (status) status.textContent = '⚠️ Erro na migração: ' + (err.code || err.message || err) + ' — veja o console (F12) e avise o Claude antes de tentar de novo.';
-    if (btn) btn.disabled = false;
-    toast('⚠️ Erro na migração — veja o console (F12)');
-  }
-}
 
 // ================================================================
 // SINCRONIZAÇÃO EM TEMPO REAL COM FIRESTORE
@@ -3068,7 +2702,7 @@ function iniciarSincronizacaoFirestore() {
     S.cidades = ativas.map(normalizarDMCsCidade);
     populateSelects();
     renderConfigCidades();
-    renderManage();
+    agendarRedesenhoLeaks();
   });
 
   // Equipes
@@ -3084,14 +2718,7 @@ function iniciarSincronizacaoFirestore() {
   if (unsubLeaks) unsubLeaks();
   unsubLeaks = onSnapshot(query(collection(db, 'leaks'), where('setor','==', setorAtual()), orderBy('criadoEm','asc')), snap => {
     S.leaks = snap.docs.map(leakDoBanco).filter(l => l && !l.cancelado);
-    addFieldMarkers();
-    renderLeakList();
-  renderLeakListDesktop();
-    renderManage();
-    if (mapPC) refreshPCMap();
-    if (document.getElementById('register-select-wrap') && !document.getElementById('register-select-wrap').classList.contains('hidden')) {
-      renderRegisterPendingList();
-    }
+    agendarRedesenhoLeaks();
   });
 
   // Usuários (só admin precisa, para a tela de gestão de usuários)
@@ -3171,11 +2798,8 @@ function iniciarSincronizacaoFirestore() {
     renderConfigSituacoesDMC();
     // Redesenha os pop-ups dos mapas com a config atualizada — assim a mudança aparece
     // em tempo real em TODOS os dispositivos conectados, não só em quem alterou.
-    addFieldMarkers();
-    refreshPCMap();
     redesenharCamadasComCorAtualizada();
-    renderLeakList();
-  renderLeakListDesktop();
+    agendarRedesenhoLeaks();
   });
 
   // Campanhas de geofonamento — sincronizadas em tempo real, para que toda a equipe
@@ -3325,8 +2949,24 @@ function extrairNumeroHD(textoOcr) {
   return null;
 }
 
+// 2026-12-09 (auditoria, limpeza): o Tesseract era baixado por TODO mundo ao abrir o app,
+// travando a abertura; agora só baixa na primeira leitura de foto.
+function carregarScriptUmaVez(url) {
+  window._scriptsCarregando = window._scriptsCarregando || {};
+  if (!window._scriptsCarregando[url]) {
+    window._scriptsCarregando[url] = new Promise((ok, falha) => {
+      const sc = document.createElement('script');
+      sc.src = url; sc.onload = () => ok(); sc.onerror = () => { delete window._scriptsCarregando[url]; falha(new Error('não carregou ' + url)); };
+      document.head.appendChild(sc);
+    });
+  }
+  return window._scriptsCarregando[url];
+}
 async function reconhecerTextoImagem(base64) {
-  if (typeof Tesseract === 'undefined') { toast('⚠️ Leitor de texto ainda não carregou — tente de novo em alguns segundos'); return null; }
+  if (typeof Tesseract === 'undefined') {
+    try { await carregarScriptUmaVez('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'); }
+    catch (e) { toast('⚠️ Não foi possível carregar o leitor de texto — confira a internet e tente de novo'); return null; }
+  }
   const { data } = await Tesseract.recognize(base64, 'eng');
   return data.text;
 }
@@ -3975,11 +3615,6 @@ async function salvarEquipeFirestore(equipe) {
   const { db, doc, setDoc } = window.FB;
   await setDoc(doc(db, 'equipes', equipe.id), equipe);
 }
-async function removerCidadeFirestore(cidadeId) {
-  const { db, doc, deleteDoc } = window.FB;
-  // deleteDoc não foi importado por padrão — fallback: marca como removida
-  await setDoc(doc(db, 'cidades', cidadeId), { removida:true }, { merge:true });
-}
 
 // salvarEstado agora só persiste config local + camadas (que ficam no localStorage,
 // pois GeoJSONs grandes não cabem bem no Firestore gratuito sem custo extra)
@@ -3988,15 +3623,6 @@ const LS_KEY = 'geofon_v1_layers';
 function salvarEstado() {
   try { localStorage.setItem(LS_KEY, JSON.stringify({ config:S.config })); }
   catch(e) { console.warn('Erro localStorage:', e); }
-}
-function carregarEstado() {
-  try {
-    const raw = localStorage.getItem(LS_KEY);
-    if (!raw) return false;
-    const dados = JSON.parse(raw);
-    if (dados.config) S.config = dados.config;
-    return true;
-  } catch(e) { return false; }
 }
 
 // ================================================================
@@ -4121,8 +3747,9 @@ function iniciarSincronizacaoCamadas() {
     // Mantém a aba Gestão (data/autor de rede e de cada DMC, item novo) em dia mesmo
     // quando a mudança vem de outro lugar (upload em Carregar camadas, edição no
     // Editor de DMC, ou outro usuário/aparelho) — reaproveita o mesmo cuidado de
-    // rolagem/reidratação de renderManage() (ver ali).
-    renderManage();
+    // rolagem/reidratação de renderManage() (ver ali). Só redesenha se a Gestão estiver
+    // aberta; senão, quando for aberta (auditoria 2026-12-09).
+    agendarRedesenhoLeaks();
   });
 }
 
@@ -4272,11 +3899,6 @@ async function alterarRoleUsuario(uid, role) {
   const { db, doc, setDoc } = window.FB;
   await setDoc(doc(db,'usuarios',uid), { role }, { merge:true });
   toast('Permissão atualizada');
-}
-async function alterarCidadeUsuario(uid, cidade) {
-  const { db, doc, setDoc } = window.FB;
-  await setDoc(doc(db,'usuarios',uid), { cidade }, { merge:true });
-  toast('Cidade do usuário atualizada');
 }
 async function alterarEquipeUsuario(uid, equipe) {
   const { db, doc, setDoc } = window.FB;
@@ -6933,12 +6555,6 @@ function gerarId(cidadeId, equipeId) {
   return `${cidadeId}-${equipeId}-VAZ${seq}`;
 }
 
-function updateIdPreview() {
-  const c = document.getElementById('reg-cidade').value;
-  const e = document.getElementById('reg-equipe').value;
-  const eq = S.equipes.find(eq => eq.id === e);
-  document.getElementById('id-preview').textContent = gerarId(c, eq ? eq.codigo : '');
-}
 
 function updateIdPreviewQuick() {
   const c = document.getElementById('quick-cidade').value;
@@ -7057,16 +6673,6 @@ function quickCidadeChange() {
   updateIdPreviewQuick();
 }
 
-function updateContatosPreview(c) {
-  const el = document.getElementById('contatos-preview');
-  if (!el) return; // elemento não existe mais nesta tela (removido na reestruturação do fluxo)
-  if (!c) { el.textContent = 'Selecione cidade e equipe para ver os contatos de envio.'; return; }
-  el.innerHTML = `<strong style="font-size:11px;color:var(--text2)">Contatos da cidade ${c.nome}:</strong><br>` +
-    c.wa.map(w => ehGrupoWhatsApp(w)
-      ? `<span style="font-family:monospace;font-size:12px"><i class="ti ti-users" style="font-size:11px"></i> Grupo</span>`
-      : `<span style="font-family:monospace;font-size:12px">+${w}</span>`
-    ).join('<br>');
-}
 
 // ================================================================
 // SEVERIDADE
@@ -8306,37 +7912,7 @@ function renderPhotos() {
     botoesFotoHtml('reg');
 }
 
-// Envia as fotos comprimidas (base64) para o Firebase Storage e retorna as URLs públicas
-async function enviarFotosParaStorage(leakId) {
-  return enviarFotosParaStorageDireto(leakId, S.photosBase64 || []);
-}
 
-// Versão genérica: envia um array específico de fotos (usada tanto pelo formulário completo
-// quanto pelo registro rápido, que guarda a foto em S.quickPhotoBase64).
-async function enviarFotosParaStorageDireto(leakId, fotosBase64) {
-  if (!fotosBase64 || !fotosBase64.length) return [];
-  const { storage, ref, uploadString, getDownloadURL } = window.FB;
-  const urls = [];
-  for (let i = 0; i < fotosBase64.length; i++) {
-    try {
-      // Nome de arquivo ÚNICO (timestamp + índice + sufixo aleatório) — antes usava
-      // "foto_1.jpg", "foto_2.jpg"... contando só as fotos DESTE upload. Se o registro
-      // rápido enviasse uma foto e, em seguida, a complementação enviasse outra, as duas
-      // geravam "foto_1.jpg" e a segunda SOBRESCREVIA o arquivo da primeira no Storage —
-      // invalidando o link já salvo dela (a foto ficava com ícone quebrado no grid/popup,
-      // mesmo com a URL correta gravada no Firestore). Um nome único elimina esse choque.
-      const sufixo = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-      const caminho = `vazamentos/${leakId}/foto_${sufixo}_${i+1}.jpg`;
-      const fileRef = ref(storage, caminho);
-      await uploadString(fileRef, fotosBase64[i], 'data_url');
-      const url = await getDownloadURL(fileRef);
-      urls.push(url);
-    } catch(err) {
-      console.warn('Erro ao enviar foto ' + i + ':', err);
-    }
-  }
-  return urls;
-}
 
 // Busca uma ou mais fotos já salvas no Storage (a partir da URL pública) e converte
 // cada uma para base64 — necessário porque o compartilhamento (navigator.share) exige
@@ -10799,12 +10375,6 @@ S.conexoesVis = (() => {
 function ehFeatureConexao(ft) {
   return !!(ft && ft.geometry && ft.geometry.type === 'Point' && ft.properties && ft.properties._conexao);
 }
-function svgXConexao(cor, tam) {
-  const a = 3, b = tam - 3;
-  return '<svg width="' + tam + '" height="' + tam + '" viewBox="0 0 ' + tam + ' ' + tam + '">' +
-    '<path d="M' + a + ' ' + a + 'L' + b + ' ' + b + 'M' + b + ' ' + a + 'L' + a + ' ' + b + '" stroke="#fff" stroke-width="4.6" stroke-linecap="round"/>' +
-    '<path d="M' + a + ' ' + a + 'L' + b + ' ' + b + 'M' + b + ' ' + a + 'L' + a + ' ' + b + '" stroke="' + cor + '" stroke-width="2.4" stroke-linecap="round"/></svg>';
-}
 // Símbolo da peça: X para registro, ponto colorido para as demais.
 // Registros de DESCARGA — no CAD têm seta (blocos A-GD e A-GDA): a seta aponta para um lado do tubo, e
 // esse lado sai da rotação do bloco.
@@ -10827,8 +10397,6 @@ function svgRegistro(cor, tam, rotTela, seta) {
     (seta ? '<path d="M4 0L10 0" stroke="#fff" stroke-width="4.2" stroke-linecap="round"/><path d="' + tri + '" fill="' + cor + '" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/><path d="M4 0L10 0" stroke="' + cor + '" stroke-width="2.2" stroke-linecap="round"/>' : '') +
     '<path d="' + x + '" stroke="' + cor + '" stroke-width="2.4" stroke-linecap="round"/></g></svg>';
 }
-// Mantida para quem chama sem rotação (legenda antiga etc.)
-function svgXConexao(cor, tam) { return svgRegistro(cor, tam, 0, false); }
 function svgCap(cor, tam, rotTela) {
   const h = tam / 2, l = 4.2;
   return '<svg width="' + tam + '" height="' + tam + '" viewBox="' + (-h) + ' ' + (-h) + ' ' + tam + ' ' + tam + '" style="overflow:visible">' +
@@ -13532,14 +13100,6 @@ function exportarCidadesXLSX() {
   XLSX.writeFile(wb, 'GeoFon_Cidades_' + new Date().toISOString().slice(0, 10) + '.xlsx');
 }
 
-function toggleExpandirCidade(cidadeId) {
-  const idx = S.cidades.findIndex(c => c.id === cidadeId);
-  const div = document.getElementById('cidade-expand-' + idx);
-  const chev = document.getElementById('chev-cidade-' + idx);
-  const abrindo = alternarPainelExpandido('cidade:' + cidadeId);
-  if (div) div.classList.toggle('hidden', !abrindo);
-  if (chev) chev.style.transform = abrindo ? 'rotate(180deg)' : 'rotate(0deg)';
-}
 
 // ================================================================
 // ESCOLHER COORDENADA NO MAPA — usado tanto no cadastro de cidade nova quanto na
@@ -13598,32 +13158,7 @@ function confirmarCoordenadaEscolhida() {
   closeModal('modal-escolher-coord');
 }
 
-async function editarCoordsCidade(idx, valor) {
-  const c = S.cidades[idx];
-  if (!c) return;
-  const partes = valor.split(',').map(s => parseFloat(s.trim()));
-  if (partes.length !== 2 || isNaN(partes[0]) || isNaN(partes[1])) {
-    toast('Coordenada inválida — use o formato: -28.6775, -49.3680');
-    return;
-  }
-  c.coords = partes;
-  // Editar manualmente conta como a "validação futura" da coordenada automática —
-  // o ícone de alerta correspondente some depois disso.
-  if (c.coordsAutomaticas) c.coordsAutomaticas = false;
-  await salvarCidadeFirestore(c);
-  toast('Coordenada atualizada');
-}
 
-// Edita um campo simples da cidade (nome, regional) e salva no Firestore
-async function editarCidadeCampo(idx, campo, valor) {
-  const c = S.cidades[idx];
-  if (!c) return;
-  valor = valor.trim();
-  c[campo] = valor;
-  await salvarCidadeFirestore(c);
-  popularSelectRegionais();
-  toast('Cidade atualizada');
-}
 
 // Migra o prefixo/ID de uma cidade (ex: SID -> SRS). Como o prefixo é o ID do documento
 // no Firestore, isso não é uma simples edição — é necessário: criar a cidade com o novo
@@ -13686,26 +13221,6 @@ async function confirmarMigrarPrefixo(idx, valorNovo) {
   return true;
 }
 
-function editarWACidade(cidIdx, waIdx, valor) {
-  if (S.cidades[cidIdx]) {
-    S.cidades[cidIdx].wa[waIdx] = valor.trim();
-    salvarCidadeFirestore(S.cidades[cidIdx]);
-  }
-}
-function removerWACidade(cidIdx, waIdx) {
-  if (S.cidades[cidIdx] && S.cidades[cidIdx].wa.length > 1) {
-    S.cidades[cidIdx].wa.splice(waIdx, 1);
-    renderConfigCidades();
-    salvarCidadeFirestore(S.cidades[cidIdx]);
-  } else { toast('A cidade precisa ter ao menos um contato'); }
-}
-function adicionarWACidade(cidIdx) {
-  if (S.cidades[cidIdx]) {
-    S.cidades[cidIdx].wa.push('');
-    renderConfigCidades();
-    salvarCidadeFirestore(S.cidades[cidIdx]);
-  }
-}
 
 function renderConfigEquipes() {
   const el=document.getElementById('config-equipes');
@@ -16445,19 +15960,6 @@ async function vol_reabrirMes() {
   vol_renderVolumes();
 }
 
-// ---------- Tela: volumes do mês
-function vol_fmtParte(t) {
-  if (!t) return '—';
-  const pct = t.vol ? Math.abs(t.est / t.vol * 100) : 0;
-  if (t.estEnvolvido != null) {
-    return '<b>' + vol_fmtM3(t.vol) + ' m³</b>' +
-      (Math.round(t.estEnvolvido) ? '<div style="font-size:10.5px;color:var(--amber);font-weight:400;white-space:nowrap">envolve ' + vol_fmtM3(t.estEnvolvido) + ' m³ estimados (' + (t.vol ? Math.abs(t.estEnvolvido / t.vol * 100) : 0).toFixed(1).replace('.', ',') + '%)</div>' : '') +
-      (t.semDado ? '<div style="font-size:10.5px;color:var(--red);font-weight:400;white-space:nowrap">parcial: ' + t.semDado + ' macro(s) sem dado</div>' : '');
-  }
-  return '<b>' + vol_fmtM3(t.vol) + ' m³</b>' +
-    (Math.round(t.est) ? '<div style="font-size:10.5px;color:var(--amber);font-weight:400;white-space:nowrap">medido ' + vol_fmtM3(t.med) + ' · estimado ' + vol_fmtM3(t.est) + ' (' + pct.toFixed(1).replace('.', ',') + '%)</div>' : '') +
-    (t.semDado ? '<div style="font-size:10.5px;color:var(--red);font-weight:400;white-space:nowrap">parcial: ' + t.semDado + ' macro(s) sem dado</div>' : '');
-}
 function vol_toggleDet(k) {
   const V = vol_estado();
   V.abertos = V.abertos || {};
@@ -19518,6 +19020,45 @@ function setor_render() {
 // ================================================================
 // TABS & MODE
 // ================================================================
+// 2026-12-09 (auditoria, desempenho): antes, cada ponto novo (de qualquer colega) fazia
+// TODOS os aparelhos redesenharem na hora as duas listas, a Gestão e os dois mapas — mesmo
+// as telas escondidas. Medido com 2.000 pontos: 0,46 s travado por ponto no computador e
+// 1,5 s (até 2,7 s) no celular, quase tudo em telas que ninguém estava olhando. Agora:
+//  - várias chegadas seguidas viram UM redesenho (no máximo a cada 250 ms);
+//  - só a tela aberta é redesenhada; as outras ficam marcadas e são redesenhadas quando
+//    forem abertas (switchTab chama redesenharLeaksPendentes).
+const REDESENHO_LEAKS = [
+  ['map-field', () => addFieldMarkers()],
+  ['list-field', () => renderLeakList()],
+  ['manage', () => { renderLeakListDesktop(); renderManage(); }],
+  ['map-pc', () => { if (mapPC) refreshPCMap(); }],
+  ['register', () => {
+    const w = document.getElementById('register-select-wrap');
+    if (w && !w.classList.contains('hidden')) renderRegisterPendingList();
+  }],
+];
+const _leaksPendentes = new Set();
+let _leaksTimer = null;
+function painelAtivo(id) {
+  const p = document.getElementById(id);
+  return !!(p && p.classList.contains('active'));
+}
+function agendarRedesenhoLeaks() {
+  REDESENHO_LEAKS.forEach(([p]) => _leaksPendentes.add(p));
+  if (_leaksTimer) return;
+  _leaksTimer = setTimeout(() => { _leaksTimer = null; redesenharLeaksPendentes(); }, 250);
+}
+// Redesenha as telas pendentes que estão abertas; devolve quais redesenhou.
+function redesenharLeaksPendentes() {
+  const feitos = new Set();
+  for (const [p, fn] of REDESENHO_LEAKS) {
+    if (!_leaksPendentes.has(p) || !painelAtivo(p)) continue;
+    _leaksPendentes.delete(p);
+    try { fn(); feitos.add(p); } catch (e) { console.error('Redesenho de ' + p + ':', e); }
+  }
+  return feitos;
+}
+
 function switchTab(tabId, tabsId) {
   document.querySelectorAll('.panel').forEach(p=>{p.style.display='';p.classList.remove('active')});
   document.querySelectorAll(`#${tabsId} .tab`).forEach(t=>t.classList.remove('active'));
@@ -19528,7 +19069,8 @@ function switchTab(tabId, tabsId) {
   if(tabId==='map-field') setTimeout(()=>{if(mapField)mapField.invalidateSize();},100);
   if(tabId==='map-pc'){initPCMap();setTimeout(()=>{if(mapPC)mapPC.invalidateSize();},100);}
   if(tabId==='editor-dmc'){initEditorDMCMap();setTimeout(()=>{if(mapEditorDMC)mapEditorDMC.invalidateSize();},100);}
-  if(tabId==='manage') renderManage();
+  const redesenhados = redesenharLeaksPendentes();
+  if(tabId==='manage' && !redesenhados.has('manage')) renderManage();
   if(tabId==='usuarios') renderUsuariosPanel();
   if(tabId==='macromedicao') macro_abrirAba();
   if(tabId==='setorizacao') setor_abrirAba();

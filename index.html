@@ -17612,7 +17612,7 @@ async function setor_montar() {
   const features = itens.flatMap(it => (it._geojson && it._geojson.features) || []);
   if (!features.length) { info.innerHTML = '<span style="color:var(--red)">Não consegui carregar a geometria desta rede.</span>'; return; }
   await setor_carregarElemDoc();
-  if (st.cidadeId !== cidadeId || !st.doc) {
+  if (st.cidadeId !== cidadeId || !st.doc || st.docFalhou) { // calibração que falhou: tenta ler de novo
     const salvo = setor_lerLocal(cidadeId);
     await setor_carregarDocCidade(cidadeId);
     st.cidadeId = cidadeId;
@@ -18202,7 +18202,14 @@ const SETOR_COR_PAPEL = { E: '#1c7ed6', S: '#2f9e44', ES: '#7048e8', F: '#e03131
 
 function setor_docIdCidade(cid) { return setorAtual() + '_' + cid; }
 function setor_docIdElem() { return setorAtual() + '__elementos'; }
+// Leitura com 1 nova tentativa (rede instável / login ainda terminando ao abrir a tela)
 async function setor_lerBanco(id) {
+  const r = await setor_lerBanco1(id);
+  if (r.ok) return r;
+  await new Promise(res => setTimeout(res, 1200));
+  return setor_lerBanco1(id);
+}
+async function setor_lerBanco1(id) {
   try {
     const { db, doc, getDoc } = window.FB;
     const s = await getDoc(doc(db, SETOR_COLECAO, id));
@@ -18231,6 +18238,7 @@ async function setor_carregarDocCidade(cid) {
   setor_situacaoBanco(r);
   const local = setor_lerLocalJSON('geofon_setor_doc_' + setor_docIdCidade(cid));
   let d = r.ok && r.dados ? r.dados : local;
+  st.docFalhou = !r.ok && !local; // calibração não lida: avisa na tela
   if (!d) {
     const antigo = setor_lerLocal(cid);
     const nome = textoBusca((S.cidades.find(c => c.id === cid) || {}).nome || '');
@@ -18244,11 +18252,16 @@ async function setor_carregarElemDoc(forcar) {
   const r = await setor_lerBanco(setor_docIdElem());
   const local = setor_lerLocalJSON('geofon_setor_doc_' + setor_docIdElem());
   const d = r.ok && r.dados ? r.dados : local;
-  st.elemDoc = { elementos: (d && d.elementos) || [], arquivos: (d && d.arquivos) || {} };
-  return st.elemDoc;
+  const el = { elementos: (d && d.elementos) || [], arquivos: (d && d.arquivos) || {} };
+  // Só guarda na memória se leu (ou tem cópia local): se falhou, o próximo Montar tenta de novo
+  st.elemFalhou = !r.ok && !local;
+  st.elemDoc = st.elemFalhou ? null : el;
+  return el;
 }
 function setor_gravarDoc() {
   const st = setor_st(); if (!st.cidadeId || !st.doc || !setorPodeCalibrar()) return;
+  // Sem ter lido a calibração do banco, gravar apagaria os ajustes de lá
+  if (st.docFalhou) { toast('Calibração não lida do banco: o ajuste não foi gravado. Clique em Montar de novo.'); return; }
   st.doc.origens = st.origens.map(o => ({ nome: o.nome, tipo: o.tipo, lat: o.lat, lng: o.lng }));
   st.doc.tol = Object.assign({}, st.tol);
   const id = setor_docIdCidade(st.cidadeId);
@@ -18495,6 +18508,8 @@ async function setor_handleArquivosElem(input) {
   const st = setor_st();
   toast('Lendo ' + files.length + ' arquivo(s)...');
   await setor_carregarElemDoc();
+  // Sem ler o que já está no banco, gravar apagaria as outras planilhas: não importa
+  if (!st.elemDoc) { toast('Não foi possível ler os elementos já gravados no banco. Tente de novo em instantes.'); return; }
   const rel = [];
   for (const f of files) {
     try {
@@ -19304,6 +19319,9 @@ function setor_render() {
   const descAbertas = G.valvulas.filter(v => setor_valvAberta(v, setor_estadoValv(v)) && setor_estadoPadrao(v) === 'F').length;
   const contaOp = {}; G.valvulas.forEach(v => { contaOp[v.operavel] = (contaOp[v.operavel] || 0) + 1; });
   document.getElementById('setor-resumo').innerHTML =
+    ((st.docFalhou || st.elemFalhou) ? '<div style="font-size:11.5px;color:#b35c00;background:#fff4e6;border:1px solid #f08c00;border-radius:6px;padding:5px 7px;margin-bottom:6px"><i class="ti ti-alert-triangle"></i> Não foi possível ler do banco ' +
+      (st.docFalhou && st.elemFalhou ? 'a calibração e os elementos (boosters, reservatórios)' : st.docFalhou ? 'a calibração (registros normalmente fechados, sentidos, origens)' : 'os elementos (boosters, reservatórios, ERATs)') +
+      '. O resultado pode estar incompleto. <button class="btn sm" onclick="setor_montar()">Montar de novo</button></div>' : '') +
     '<div style="font-size:12px;line-height:1.6">' + G.tubos.length.toLocaleString('pt-BR') + ' trechos · ' + formatarExtensao(totKm) + ' · ' + G.pecas.length.toLocaleString('pt-BR') + ' peças<br>' +
     Object.entries(contaOp).map(([k, n]) => n + ' ' + SETOR_ROTULO_OP[k].toLowerCase() + (n > 1 ? (k === 'vrp' ? 's' : 's') : '')).join(' · ') + '<br>' +
     '<b style="color:var(--green)">Com água: ' + formatarExtensao(comAgua) + '</b>' +

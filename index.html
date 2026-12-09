@@ -592,7 +592,7 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
     <div class="section">
       <p style="font-size:11.5px;color:var(--text2);line-height:1.5;margin:0 0 10px">
         <i class="ti ti-info-circle" style="color:var(--blue);margin-right:3px"></i>
-        Quem entra pela primeira vez aparece como <strong>Pendente</strong>. Defina o nível de acesso e, se for Técnico, a equipe. Para <strong>Supervisor</strong>, o botão de <strong>Escopo DMC</strong> libera as regionais/cidades em que ele pode editar DMC — sem escopo, só visualiza. Clique no título de uma coluna para ordenar.
+        Quem entra pela primeira vez aparece como <strong>Pendente</strong>. Defina o nível de acesso e, se for Técnico, a equipe. Para <strong>Supervisor</strong>, o botão em <strong>Permissões</strong> define <em>onde</em> (todo o setor ou regionais/cidades) e <em>o quê</em> (chaves de edição: programa base, DMC, Macromedição, Setorização) — sem chave, ele pode o mesmo que o técnico. Clique no título de uma coluna para ordenar.
       </p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
         <div style="position:relative;flex:1;min-width:220px;max-width:340px">
@@ -604,6 +604,7 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
         <div id="usuarios-resumo" style="display:flex;gap:6px;flex-wrap:wrap"></div>
       </div>
       <div id="usuarios-list-full"></div>
+      <div id="usuarios-modulos" style="display:none;margin-top:16px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--bg2)"></div>
     </div>
   </div>
 </div>
@@ -1595,7 +1596,6 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
   </div>
 </div>
 
-<!-- Modal: Escopo do Editor de DMC de um Supervisor (Fase 4) -->
 <div class="modal-overlay" id="modal-ponto-virtual">
   <div class="modal" style="max-width:480px">
     <h3 style="font-size:15px;font-weight:600;margin-bottom:8px"><i class="ti ti-gauge"></i> <span id="virt-titulo"></span></h3>
@@ -1703,21 +1703,25 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
   </div>
 </div>
 
-<div class="modal-overlay" id="modal-escopo-editor-dmc">
-  <div class="modal" style="max-width:480px">
-    <h3 style="font-size:15px;font-weight:600;margin-bottom:4px"><i class="ti ti-map-2"></i> Escopo do Editor de DMC</h3>
-    <p id="escopo-dmc-usuario" style="font-size:12px;color:var(--text2);margin-bottom:8px"></p>
-    <p style="font-size:11.5px;color:var(--text2);line-height:1.6;margin-bottom:10px">
-      Marque uma <b>regional</b> para liberar todas as cidades dela (inclusive as que forem cadastradas depois). Use as <b>cidades avulsas</b> para liberar cidades específicas fora das regionais marcadas. Sem nada marcado, o Supervisor <b>só visualiza</b> os DMCs no editor.
-    </p>
-    <div style="font-size:12px;font-weight:600;margin-bottom:6px">Regionais</div>
-    <div id="escopo-dmc-regionais" style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-bottom:12px"></div>
-    <div style="font-size:12px;font-weight:600;margin-bottom:6px">Cidades avulsas</div>
-    <input type="text" id="escopo-dmc-busca" placeholder="Buscar cidade..." oninput="escopoDMC_renderCidades()" style="width:100%;margin-bottom:6px;padding:6px 9px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)">
-    <div id="escopo-dmc-cidades" style="max-height:260px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius);padding:6px 10px;margin-bottom:12px"></div>
+<div class="modal-overlay" id="modal-permissoes">
+  <div class="modal" style="max-width:520px">
+    <h3 style="font-size:15px;font-weight:600;margin-bottom:4px"><i class="ti ti-key"></i> Permissões do Supervisor</h3>
+    <p id="perm-usuario" style="font-size:12px;color:var(--text2);margin-bottom:10px;line-height:1.5"></p>
+    <div style="font-size:12.5px;font-weight:600;margin-bottom:4px">Onde? — Minhas cidades</div>
+    <p style="font-size:11px;color:var(--text3);margin:0 0 6px">Uma lista só, que vale para todas as chaves. Regional inclui as cidades cadastradas depois.</p>
+    <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;margin-bottom:3px"><input type="radio" name="perm-modo" id="perm-todo-setor" onchange="perm_modoCidades(true)"> <b>Todo o setor</b> <span style="color:var(--text3)">(inclusive cidades futuras)</span></label>
+    <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;margin-bottom:6px"><input type="radio" name="perm-modo" id="perm-escolher" onchange="perm_modoCidades(false)"> <b>Só estas regionais / cidades:</b></label>
+    <div id="perm-lista-box" style="margin-left:20px">
+      <div id="perm-regionais" style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-bottom:8px"></div>
+      <input type="text" id="perm-busca" placeholder="Buscar cidade..." oninput="perm_renderCidades()" style="width:100%;margin-bottom:6px;padding:6px 9px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)">
+      <div id="perm-cidades" style="max-height:200px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius);padding:6px 10px;margin-bottom:6px"></div>
+    </div>
+    <div style="font-size:12.5px;font-weight:600;margin:10px 0 2px">O quê? — Chaves de edição</div>
+    <p style="font-size:11px;color:var(--text3);margin:0 0 4px">Ligada = edita nas cidades acima. Ver, ele vê tudo do setor nos módulos liberados. Sempre pode, no mínimo, tudo o que o técnico pode, em qualquer cidade.</p>
+    <div id="perm-chaves" style="margin-bottom:12px"></div>
     <div style="display:flex;gap:8px">
-      <button class="btn primary" style="flex:1;justify-content:center" onclick="escopoDMC_salvar()"><i class="ti ti-device-floppy"></i> Salvar escopo</button>
-      <button class="btn" style="flex:1;justify-content:center;background:var(--bg2)" onclick="closeModal('modal-escopo-editor-dmc')">Cancelar</button>
+      <button class="btn primary" style="flex:1;justify-content:center" onclick="perm_salvar()"><i class="ti ti-device-floppy"></i> Salvar permissões</button>
+      <button class="btn" style="flex:1;justify-content:center;background:var(--bg2)" onclick="closeModal('modal-permissoes')">Cancelar</button>
     </div>
   </div>
 </div>
@@ -2526,7 +2530,7 @@ let fMarkers = [], pcMarkers = [], heatLayer = null;
 // tecnico    -> só registra vazamentos da própria cidade/equipe
 // pendente   -> aguardando aprovação do admin
 
-let unsubLeaks = null, unsubCidades = null, unsubEquipes = null, unsubUsers = null, unsubTipos = null, unsubServicos = null, unsubMetaConfig = null, unsubCampanhas = null, unsubGeofones = null, unsubSetorInfo = null;
+let unsubLeaks = null, unsubCidades = null, unsubEquipes = null, unsubUsers = null, unsubTipos = null, unsubServicos = null, unsubMetaConfig = null, unsubCampanhas = null, unsubGeofones = null, unsubSetorInfo = null, unsubModulos = null;
 
 // Setor do usuário logado — sempre usar esta função (nunca ler window.FB._setorAtual
 // direto) para já cair no padrão 'SEPES' antes do login terminar de carregar, ou para
@@ -2769,6 +2773,14 @@ function iniciarSincronizacaoFirestore() {
     S.setorInfo = snap.exists() ? snap.data() : { recursosHabilitados: [] };
     try { macro_aplicarVisibilidade(); } catch (e) {}
   });
+
+  // Situação dos módulos (Liberado / Em desenvolvimento + testadores) — permissões, etapa 1
+  if (unsubModulos) unsubModulos();
+  unsubModulos = onSnapshot(doc(db, 'meta', 'modulos'), snap => {
+    S.modulos = snap.exists() ? snap.data() : null;
+    modulos_aplicar();
+    if (document.getElementById('usuarios')?.classList.contains('active')) modulos_renderPainel();
+  }, err => console.warn('meta/modulos', err.code || err));
 
   // Configurações gerais e preferências de exibição (meta/config) — sincronizadas em
   // tempo real, para que uma mudança feita pelo admin reflita em todos os dispositivos.
@@ -3863,9 +3875,15 @@ function renderUsuariosPanel() {
     return '<th onclick="ordenarUsuarios(\'' + id + '\')" title="Ordenar por ' + rotulo.toLowerCase() + '" style="cursor:pointer;user-select:none;white-space:nowrap;padding:6px 8px' + (ativo ? ';color:var(--blue)' : '') + (extra || '') + '">' + rotulo + seta + '</th>';
   };
   const td = 'padding:5px 8px';
-  el.innerHTML = '<div style="overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius-lg)"><table class="data-table"><thead><tr>' +
+  const semPerm = perm_semGravar().length;
+  const avisoPerm = semPerm
+    ? '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:11.5px;background:var(--amber-l,#FFF4E0);color:var(--amber-d,#8A5A00);padding:7px 10px;border-radius:var(--radius);margin-bottom:8px">' +
+      '<span><i class="ti ti-info-circle"></i> <b>' + semPerm + '</b> supervisor(es) ainda sem as permissões gravadas (marcados com <b>*</b>). Continuam com o acesso de hoje, calculado na hora.</span>' +
+      '<button class="btn sm" onclick="perm_gravarMigracao(this)" style="font-size:11px;padding:3px 8px"><i class="ti ti-device-floppy"></i> Gravar agora</button></div>'
+    : '';
+  el.innerHTML = avisoPerm + '<div style="overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius-lg)"><table class="data-table"><thead><tr>' +
     th('nome', 'Nome') + th('email', 'E-mail') + th('role', 'Nível') + th('equipe', 'Equipe') +
-    '<th style="padding:6px 8px">Escopo DMC</th><th style="padding:6px 8px;text-align:center" title="Cor do trajeto nas campanhas de geofonamento">Cor</th>' +
+    '<th style="padding:6px 8px">Permissões</th><th style="padding:6px 8px;text-align:center" title="Cor do trajeto nas campanhas de geofonamento">Cor</th>' +
     th('cadastro', 'Cadastro') +
     '</tr></thead><tbody>' + filtrados.map(u => {
       const corAtual = u.corCampanha || corPadraoPorUid(u.uid);
@@ -3880,7 +3898,8 @@ function renderUsuariosPanel() {
         '<option value="">Sem equipe</option>' +
         S.equipes.map(e => '<option value="' + e.id + '"' + (u.equipe === e.id ? ' selected' : '') + '>' + escHtml(e.codigo + ' - ' + String(e.nome || '').split(' - ')[0]) + '</option>').join('') + '</select>';
       const escopo = u.role === 'supervisor'
-        ? '<button class="btn sm" onclick="escopoDMC_abrir(\'' + u.uid + '\')" title="Regionais/cidades em que este Supervisor pode editar DMC" style="font-size:11px;padding:3px 7px;white-space:nowrap"><i class="ti ti-map-2"></i> ' + escopoDMC_resumo(u) + '</button>'
+        ? '<button class="btn sm" onclick="perm_abrir(\'' + u.uid + '\')" title="Cidades e chaves de edição deste Supervisor" style="font-size:11px;padding:3px 7px;white-space:nowrap"><i class="ti ti-key"></i> ' + perm_resumoHTML(u) + '</button>'
+        : u.role === 'admin' ? '<span style="font-size:11px;color:var(--text2);white-space:nowrap">Acesso total ao setor</span>'
         : '<span style="color:var(--text3)">—</span>';
       return '<tr' + (u.role === 'pendente' ? ' style="background:var(--amber-l)"' : '') + '>' +
         '<td style="' + td + '"><div style="display:flex;align-items:center;gap:7px;min-width:0">' + avatar +
@@ -5283,36 +5302,138 @@ function editorDMC_atualizarContadorVertices() {
 // (Fase 2 do multi-setor). O escopo é lido no login: mudança feita pelo Admin vale
 // para o Supervisor depois que ele recarregar o app.
 // ================================================================
-function escopoDMC_doUsuario(u) {
-  const e = (u && u.escopoEditorDMC) || {};
+// ================================================================
+// PERMISSÕES DO SUPERVISOR — modelo simples (etapa 1, 2026-12-09)
+// Ver claude/permissoes-supervisor-modelo-simples.md. "Onde?" + "O quê?":
+//  - usuarios/{uid}.permissoes = { todoSetor, regionais:[], cidades:[], chaves:{programaBase, dmc,
+//    macro, setorizacao}, atualizadoEm, atualizadoPor }. UMA lista de cidades (regional inclui
+//    cidades futuras; "todo o setor" inclui todas) que vale para todas as chaves.
+//  - Admin: acesso total ao próprio setor, sem lista. Técnico: nenhuma chave. O piso do técnico
+//    vale para todos — as chaves só acrescentam.
+//  - Supervisor ainda sem o campo gravado: permissões CALCULADAS a partir do que tem hoje
+//    (migração sem perda de acesso, decidido 09/12): sem escopo de DMC → todo o setor + programa
+//    base; com escopo de DMC → cidades do escopo + programa base + DMC + Macromedição.
+//  - Situação dos módulos em meta/modulos (só a DIPEO grava): Liberado / Em desenvolvimento
+//    (+ testadores). Em desenvolvimento: a aba aparece com cadeado para os demais.
+//  - Nesta etapa só o Editor de DMC e a Macromedição leem as chaves (como já liam o escopo). O
+//    programa base passa a respeitar chave/cidades na etapa 2; as regras do banco, na etapa 3.
+//  - O antigo escopoEditorDMC continua gravado como espelho (app aberto em versão antiga).
+// ================================================================
+const PERM_CHAVES = [
+  { id: 'programaBase', rotulo: 'Editar programa base', curto: 'Prog. base', desc: 'editar/cancelar ponto de outra pessoa, programar campanha, validar/remover camada', modulo: 'programaBase' },
+  { id: 'dmc', rotulo: 'Editar DMC', curto: 'DMC', desc: 'Editor de DMC', modulo: 'dmc' },
+  { id: 'macro', rotulo: 'Editar Macromedição', curto: 'Macro', desc: 'lançamentos, pontos virtuais, IPD', modulo: 'macromedicao' },
+  { id: 'setorizacao', rotulo: 'Editar Setorização', curto: 'Setorização', desc: 'cadastro operacional da Setorização', modulo: 'setorizacao' },
+];
+const MODULOS = [
+  { id: 'programaBase', rotulo: 'Programa base (pontos, campanhas, camadas)', fixo: true },
+  { id: 'dmc', rotulo: 'Editor de DMC', fixo: true },
+  { id: 'macromedicao', rotulo: 'Macromedição' },
+  { id: 'setorizacao', rotulo: 'Setorização' },
+];
+// Testadores enquanto meta/modulos não existir (Setorização em teste de uso em Içara, 09/12)
+const MODULOS_TESTADORES_PADRAO = { setorizacao: ['aaferreira@casan.com.br', 'fmcardoso@casan.com.br', 'ra110884@casan.com.br', 'pcosta@casan.com.br', 'lzanette@casan.com.br'] };
+
+function souDIPEO() { return S.user?.email === EMAIL_DIPEO; }
+function moduloInfo(id) {
+  const m = MODULOS.find(x => x.id === id);
+  if (!m || m.fixo) return { situacao: 'liberado', testadores: [] };
+  const d = (S.modulos && S.modulos[id]) || {};
   return {
-    regionais: Array.isArray(e.regionais) ? e.regionais : [],
-    cidades: Array.isArray(e.cidades) ? e.cidades : [],
+    situacao: d.situacao === 'liberado' ? 'liberado' : 'dev',
+    testadores: Array.isArray(d.testadores) ? d.testadores : (MODULOS_TESTADORES_PADRAO[id] || []),
   };
 }
-function escopoDMC_contemCidade(escopo, cidadeId) {
-  if (escopo.cidades.includes(cidadeId)) return true;
+function moduloLiberado(id) { return moduloInfo(id).situacao === 'liberado'; }
+// Pode abrir/usar o módulo: DIPEO sempre; liberado → todos; em desenvolvimento → só testadores
+function moduloPodeUsar(id) {
+  if (souDIPEO()) return true;
+  const i = moduloInfo(id);
+  if (i.situacao === 'liberado') return true;
+  const eu = String(S.user?.email || '').toLowerCase();
+  return !!eu && i.testadores.some(e => String(e).trim().toLowerCase() === eu);
+}
+// estado: 'oculta' | 'normal' | 'bloqueada' (aparece com cadeado e não abre)
+function modulo_marcarAba(tab, estado) {
+  if (!tab) return;
+  if (tab.dataset.tituloOrig === undefined) tab.dataset.tituloOrig = tab.title || '';
+  tab.classList.toggle('hidden', estado === 'oculta');
+  const bloq = estado === 'bloqueada';
+  tab.dataset.bloqueado = bloq ? '1' : '';
+  tab.style.opacity = bloq ? '.55' : '';
+  tab.title = bloq ? 'Em desenvolvimento — em breve' : tab.dataset.tituloOrig;
+  let cad = tab.querySelector('.tab-cadeado');
+  if (bloq && !cad) { cad = document.createElement('i'); cad.className = 'ti ti-lock tab-cadeado'; cad.style.marginLeft = '3px'; tab.appendChild(cad); }
+  if (!bloq && cad) cad.remove();
+  if (estado !== 'normal' && tab.classList.contains('active')) switchTab('map-pc', 'tabs-pc');
+}
+function modulos_aplicar() {
+  try { macro_aplicarVisibilidade(); } catch (e) { console.warn(e); }
+  try { setor_aplicarVisibilidade(); } catch (e) { console.warn(e); }
+}
+
+function perm_lista(v) { return Array.isArray(v) ? v.filter(x => typeof x === 'string' && x) : []; }
+function perm_temCampo(u) { return !!(u && u.permissoes && typeof u.permissoes === 'object'); }
+function perm_doUsuario(u) {
+  const role = u && u.role;
+  if (role === 'admin') return { admin: true, todoSetor: true, regionais: [], cidades: [], chaves: Object.fromEntries(PERM_CHAVES.map(c => [c.id, true])) };
+  if (role !== 'supervisor') return { todoSetor: false, regionais: [], cidades: [], chaves: {} };
+  if (perm_temCampo(u)) {
+    const p = u.permissoes, chaves = {};
+    PERM_CHAVES.forEach(c => { chaves[c.id] = !!(p.chaves && p.chaves[c.id]); });
+    return { todoSetor: !!p.todoSetor, regionais: perm_lista(p.regionais), cidades: perm_lista(p.cidades), chaves };
+  }
+  const e = u.escopoEditorDMC || {};
+  const regionais = perm_lista(e.regionais), cidades = perm_lista(e.cidades);
+  const temEscopo = regionais.length > 0 || cidades.length > 0;
+  return { calculada: true, todoSetor: !temEscopo, regionais: temEscopo ? regionais : [], cidades: temEscopo ? cidades : [],
+    chaves: { programaBase: true, dmc: temEscopo, macro: temEscopo, setorizacao: false } };
+}
+function perm_contemCidade(p, cidadeId) {
+  if (!cidadeId) return false;
+  if (p.todoSetor) return true;
+  if (p.cidades.includes(cidadeId)) return true;
   const c = S.cidades.find(c => c.id === cidadeId);
-  return !!(c && c.regional && escopo.regionais.includes(c.regional));
+  return !!(c && c.regional && p.regionais.includes(c.regional));
+}
+// A pergunta única de permissão: "posso editar <chave> nesta cidade?"
+function possoEditar(chave, cidadeId, u) {
+  u = u || S.userDoc;
+  if (u?.role === 'admin') return true;
+  if (u?.role !== 'supervisor') return false;
+  const p = perm_doUsuario(u);
+  return !!p.chaves[chave] && perm_contemCidade(p, cidadeId);
 }
 function editorDMC_podeEditarCidade(cidadeId) {
-  const role = S.userDoc?.role;
-  if (role === 'admin') return true;
-  if (role !== 'supervisor' || !cidadeId) return false;
-  return escopoDMC_contemCidade(escopoDMC_doUsuario(S.userDoc), cidadeId);
+  if (S.userDoc?.role === 'admin') return true;
+  return possoEditar('dmc', cidadeId);
 }
-// true se o usuário pode editar pelo menos uma cidade cadastrada
+function macro_podeEditarCidade(cidadeId) { return possoEditar('macro', cidadeId); }
+// true se o usuário pode editar DMC em pelo menos uma cidade cadastrada
 function editorDMC_temEscopo() {
   if (S.userDoc?.role === 'admin') return true;
   return S.cidades.some(c => editorDMC_podeEditarCidade(c.id));
 }
-function escopoDMC_resumo(u) {
-  const e = escopoDMC_doUsuario(u);
+function perm_resumoCidades(p) {
+  if (p.todoSetor) return 'Todo o setor';
   const partes = [];
-  if (e.regionais.length) partes.push(e.regionais.join(', '));
-  const avulsas = e.cidades.filter(id => S.cidades.some(c => c.id === id));
-  if (avulsas.length) partes.push(avulsas.length === 1 ? ((S.cidades.find(c => c.id === avulsas[0]) || {}).nome || avulsas[0]) : (avulsas.length + ' cidades'));
-  return partes.length ? partes.join(' + ') : '<span style="color:var(--red)">nenhuma (só visualiza)</span>';
+  if (p.regionais.length) partes.push(p.regionais.join(', '));
+  const avulsas = p.cidades.filter(id => S.cidades.some(c => c.id === id));
+  if (avulsas.length) partes.push(avulsas.length <= 2 ? avulsas.map(id => (S.cidades.find(c => c.id === id) || {}).nome || id).join(', ') : avulsas.length + ' cidades');
+  return partes.length ? partes.join(' + ') : 'nenhuma cidade';
+}
+// Cidades em que o usuário edita DMC (aviso do Editor de DMC)
+function escopoDMC_resumo(u) {
+  const p = perm_doUsuario(u);
+  if (!p.chaves.dmc) return '<span style="color:var(--red)">nenhuma (só visualiza)</span>';
+  return escHtml(perm_resumoCidades(p));
+}
+// Resumo para a tabela de Usuários: cidades · chaves ligadas (* = ainda não gravada)
+function perm_resumoHTML(u) {
+  const p = perm_doUsuario(u);
+  const ch = PERM_CHAVES.filter(c => p.chaves[c.id]).map(c => c.curto);
+  return escHtml(perm_resumoCidades(p)) + ' · ' + (ch.length ? escHtml(ch.join(', ')) : '<span style="color:var(--text3)">só o do técnico</span>') +
+    (p.calculada ? ' <b style="color:var(--amber-d,#8A5A00)" title="Ainda não gravada — calculada do acesso de hoje">*</b>' : '');
 }
 
 const EDITOR_DMC_PM_CONTROLES = {
@@ -5360,7 +5481,7 @@ function editorDMC_aplicarEscopoUI() {
   if (!pode) {
     aviso.style.background = 'var(--amber-l, #FFF4E0)';
     aviso.style.color = 'var(--amber-d, #8A5A00)';
-    aviso.innerHTML = '<i class="ti ti-lock"></i> Seu usuário ainda <b>não tem cidades liberadas</b> para edição no Editor de DMC — você pode carregar DMCs só para visualizar. Peça ao Administrador para liberar em Usuários e Permissões → Escopo do Editor DMC.';
+    aviso.innerHTML = '<i class="ti ti-lock"></i> Seu usuário ainda <b>não tem cidades liberadas</b> para edição no Editor de DMC — você pode carregar DMCs só para visualizar. Peça ao Administrador para liberar em Usuários → Permissões (chave <b>Editar DMC</b>).';
   } else {
     aviso.style.background = 'var(--bg2)';
     aviso.style.color = 'var(--text2)';
@@ -5368,79 +5489,176 @@ function editorDMC_aplicarEscopoUI() {
   }
 }
 
-// ---- Modal de escopo (tela Usuários e Permissões, só admin) ----
-let _escopoDMCEdicao = null; // { uid, regionais:Set, cidades:Set }
+// ---- Modal de permissões de um Supervisor (tela Usuários, só admin) ----
+let _permEdicao = null; // { uid, todoSetor, regionais:Set, cidades:Set, chaves:{} }
 
-function escopoDMC_abrir(uid) {
+function perm_abrir(uid) {
   const u = (S.usuarios || []).find(u => u.uid === uid);
   if (!u) return;
-  const e = escopoDMC_doUsuario(u);
-  _escopoDMCEdicao = { uid, regionais: new Set(e.regionais), cidades: new Set(e.cidades) };
-  document.getElementById('escopo-dmc-usuario').innerHTML = '<b>' + escHtml(u.nome || u.email) + '</b> — ' + escHtml(u.email);
-  document.getElementById('escopo-dmc-busca').value = '';
+  const p = perm_doUsuario(u);
+  _permEdicao = { uid, todoSetor: p.todoSetor, regionais: new Set(p.regionais), cidades: new Set(p.cidades), chaves: { ...p.chaves } };
+  document.getElementById('perm-usuario').innerHTML = '<b>' + escHtml(u.nome || u.email) + '</b> — ' + escHtml(u.email) +
+    (p.calculada ? '<br><span style="color:var(--amber-d,#8A5A00)"><i class="ti ti-info-circle"></i> Ainda não gravadas — abaixo está o acesso que ele tem hoje. Salvar grava.</span>' : '');
+  document.getElementById('perm-busca').value = '';
+  perm_render();
+  openModal('modal-permissoes');
+}
+
+function perm_render() {
+  const E = _permEdicao; if (!E) return;
+  document.getElementById('perm-todo-setor').checked = E.todoSetor;
+  document.getElementById('perm-escolher').checked = !E.todoSetor;
+  document.getElementById('perm-lista-box').style.display = E.todoSetor ? 'none' : '';
   const regionais = [...new Set(S.cidades.map(c => c.regional).filter(Boolean))].sort();
-  document.getElementById('escopo-dmc-regionais').innerHTML = regionais.length
+  document.getElementById('perm-regionais').innerHTML = regionais.length
     ? regionais.map(r => {
         const n = S.cidades.filter(c => c.regional === r).length;
-        return `<label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer"><input type="checkbox" ${_escopoDMCEdicao.regionais.has(r) ? 'checked' : ''} onchange="escopoDMC_marcarRegional('${r}', this.checked)"> ${r} <span style="color:var(--text3)">(${n})</span></label>`;
+        return `<label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer"><input type="checkbox" ${E.regionais.has(r) ? 'checked' : ''} onchange="perm_marcarRegional('${escHtml(r)}', this.checked)"> ${escHtml(r)} <span style="color:var(--text3)">(${n})</span></label>`;
       }).join('')
     : '<span style="font-size:11.5px;color:var(--text3)">Nenhuma cidade tem regional cadastrada (Configurações → Cidades).</span>';
-  escopoDMC_renderCidades();
-  openModal('modal-escopo-editor-dmc');
+  perm_renderCidades();
+  document.getElementById('perm-chaves').innerHTML = PERM_CHAVES.map(c => {
+    const lib = moduloLiberado(c.modulo);
+    return `<label style="display:flex;gap:7px;align-items:flex-start;font-size:12.5px;padding:4px 0;cursor:pointer">
+      <input type="checkbox" id="perm-chave-${c.id}" ${E.chaves[c.id] ? 'checked' : ''} onchange="_permEdicao.chaves['${c.id}']=this.checked" style="margin-top:2px">
+      <span><b>${c.rotulo}</b> <span style="color:var(--text3);font-size:11px">— ${c.desc}</span>${lib ? '' : '<br><span style="font-size:10.5px;color:var(--amber-d,#8A5A00)"><i class="ti ti-lock"></i> módulo em desenvolvimento: a chave fica guardada e vale quando ele for liberado</span>'}</span>
+    </label>`;
+  }).join('');
 }
 
-function escopoDMC_marcarRegional(r, marcado) {
-  if (!_escopoDMCEdicao) return;
-  if (marcado) _escopoDMCEdicao.regionais.add(r); else _escopoDMCEdicao.regionais.delete(r);
-  escopoDMC_renderCidades();
+function perm_modoCidades(todo) { if (!_permEdicao) return; _permEdicao.todoSetor = !!todo; perm_render(); }
+function perm_marcarRegional(r, marcado) {
+  if (!_permEdicao) return;
+  if (marcado) _permEdicao.regionais.add(r); else _permEdicao.regionais.delete(r);
+  perm_renderCidades();
 }
-
-function escopoDMC_marcarCidade(id, marcado) {
-  if (!_escopoDMCEdicao) return;
-  if (marcado) _escopoDMCEdicao.cidades.add(id); else _escopoDMCEdicao.cidades.delete(id);
+function perm_marcarCidade(id, marcado) {
+  if (!_permEdicao) return;
+  if (marcado) _permEdicao.cidades.add(id); else _permEdicao.cidades.delete(id);
 }
-
-function escopoDMC_renderCidades() {
-  const el = document.getElementById('escopo-dmc-cidades');
-  if (!el || !_escopoDMCEdicao) return;
-  const busca = (document.getElementById('escopo-dmc-busca').value || '').trim().toLowerCase();
+function perm_renderCidades() {
+  const el = document.getElementById('perm-cidades');
+  const E = _permEdicao;
+  if (!el || !E) return;
+  const busca = textoBusca(document.getElementById('perm-busca').value || '');
   const lista = [...S.cidades]
-    .filter(c => !busca || (c.nome || '').toLowerCase().includes(busca) || (c.id || '').toLowerCase().includes(busca))
+    .filter(c => !busca || textoBusca(c.nome || '').includes(busca) || textoBusca(c.id || '').includes(busca))
     .sort((a, b) => a.nome.localeCompare(b.nome));
   el.innerHTML = lista.map(c => {
-    const pelaRegional = !!(c.regional && _escopoDMCEdicao.regionais.has(c.regional));
-    const marcada = pelaRegional || _escopoDMCEdicao.cidades.has(c.id);
+    const pelaRegional = !!(c.regional && E.regionais.has(c.regional));
+    const marcada = pelaRegional || E.cidades.has(c.id);
     return `<label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:3px 0;cursor:${pelaRegional ? 'default' : 'pointer'};${pelaRegional ? 'color:var(--text3)' : ''}">
-      <input type="checkbox" ${marcada ? 'checked' : ''} ${pelaRegional ? 'disabled' : ''} onchange="escopoDMC_marcarCidade('${c.id}', this.checked)">
-      ${c.nome} <span style="color:var(--text3);font-size:11px">${c.regional ? c.regional : 'sem regional'}${pelaRegional ? ' — liberada pela regional' : ''}</span>
+      <input type="checkbox" ${marcada ? 'checked' : ''} ${pelaRegional ? 'disabled' : ''} onchange="perm_marcarCidade('${escHtml(c.id)}', this.checked)">
+      ${escHtml(c.nome)} <span style="color:var(--text3);font-size:11px">${c.regional ? escHtml(c.regional) : 'sem regional'}${pelaRegional ? ' — pela regional' : ''}</span>
     </label>`;
   }).join('') || '<span style="font-size:11.5px;color:var(--text3)">Nenhuma cidade encontrada</span>';
 }
 
-async function escopoDMC_salvar() {
-  if (!_escopoDMCEdicao) return;
-  const { uid } = _escopoDMCEdicao;
-  // Cidade avulsa que já está coberta por uma regional marcada não precisa ser gravada
-  // separada — evita que ela "continue liberada" se a regional for desmarcada depois sem
-  // ninguém perceber.
-  const regionais = [..._escopoDMCEdicao.regionais].sort();
-  const cidades = [..._escopoDMCEdicao.cidades].filter(id => {
+// escopoEditorDMC antigo, gravado como espelho das permissões (versão antiga do app aberta)
+function perm_espelhoEscopoDMC(p) {
+  if (!p.chaves.dmc) return { regionais: [], cidades: [] };
+  if (p.todoSetor) return {
+    regionais: [...new Set(S.cidades.map(c => c.regional).filter(Boolean))].sort(),
+    cidades: S.cidades.filter(c => !c.regional).map(c => c.id).sort(),
+  };
+  return { regionais: p.regionais, cidades: p.cidades };
+}
+
+async function perm_gravar(uid, permissoes) {
+  const { db, doc, setDoc } = window.FB;
+  const escopo = { ...perm_espelhoEscopoDMC(permissoes), atualizadoEm: permissoes.atualizadoEm, atualizadoPor: permissoes.atualizadoPor };
+  await setDoc(doc(db, 'usuarios', uid), { permissoes, escopoEditorDMC: escopo }, { merge: true });
+  const u = (S.usuarios || []).find(u => u.uid === uid);
+  if (u) { u.permissoes = permissoes; u.escopoEditorDMC = escopo; }
+  if (uid === S.user?.uid && S.userDoc) {
+    S.userDoc.permissoes = permissoes; S.userDoc.escopoEditorDMC = escopo;
+    editorDMC_aplicarEscopoUI(); popularSelectEditorDMCCidade();
+  }
+}
+
+async function perm_salvar() {
+  const E = _permEdicao; if (!E) return;
+  // Cidade avulsa já coberta por regional marcada não é gravada separada (se a regional for
+  // desmarcada depois, a cidade não "continua liberada" sem ninguém perceber).
+  const regionais = [...E.regionais].sort();
+  const cidades = [...E.cidades].filter(id => {
     const c = S.cidades.find(c => c.id === id);
     return c && !(c.regional && regionais.includes(c.regional));
   }).sort();
-  const escopo = { regionais, cidades, atualizadoEm: new Date().toISOString(), atualizadoPor: S.user?.email || '' };
+  const chaves = {};
+  PERM_CHAVES.forEach(c => { chaves[c.id] = !!E.chaves[c.id]; });
+  const permissoes = {
+    todoSetor: !!E.todoSetor, regionais: E.todoSetor ? [] : regionais, cidades: E.todoSetor ? [] : cidades, chaves,
+    atualizadoEm: new Date().toISOString(), atualizadoPor: S.user?.email || '',
+  };
+  try {
+    await perm_gravar(E.uid, permissoes);
+    _permEdicao = null;
+    closeModal('modal-permissoes');
+    renderUsuariosPanel();
+    toast('✓ Permissões salvas — valem para o Supervisor depois que ele recarregar o app');
+  } catch (err) {
+    toast('⚠️ Não consegui salvar as permissões: ' + (err.message || err));
+  }
+}
+
+// Migração: grava para cada supervisor sem o campo exatamente o acesso calculado de hoje
+function perm_semGravar() { return (S.usuarios || []).filter(u => u.role === 'supervisor' && !perm_temCampo(u)); }
+async function perm_gravarMigracao(btn) {
+  const lista = perm_semGravar();
+  if (!lista.length) return;
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="ti ti-loader-2"></i> Gravando...'; }
+  let ok = 0, erro = 0;
+  for (const u of lista) {
+    const p = perm_doUsuario(u);
+    try {
+      await perm_gravar(u.uid, { todoSetor: p.todoSetor, regionais: p.regionais, cidades: p.cidades, chaves: { ...p.chaves },
+        atualizadoEm: new Date().toISOString(), atualizadoPor: (S.user?.email || '') + ' (migração)' });
+      ok++;
+    } catch (e) { console.error('migração permissões', u.email, e); erro++; }
+  }
+  renderUsuariosPanel();
+  toast(erro ? `⚠️ ${ok} gravado(s), ${erro} com erro (veja o console)` : `✓ Permissões de ${ok} supervisor(es) gravadas`);
+}
+
+// ---- Situação dos módulos (só DIPEO; documento meta/modulos, vale para todos os setores) ----
+function modulos_renderPainel() {
+  const el = document.getElementById('usuarios-modulos');
+  if (!el) return;
+  if (!souDIPEO()) { el.style.display = 'none'; el.innerHTML = ''; return; }
+  if (el.contains(document.activeElement)) return; // não apaga o que está sendo digitado
+  el.style.display = '';
+  const inp = 'font-size:12px;padding:4px 7px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)';
+  el.innerHTML = '<div style="font-weight:600;font-size:12.5px;margin-bottom:6px"><i class="ti ti-apps"></i> Situação dos módulos <span style="font-weight:400;color:var(--text3);font-size:11px">— só a DIPEO vê e muda; vale para todos os setores</span></div>' +
+    '<table class="data-table" style="width:auto"><tbody>' + MODULOS.map(m => {
+      const i = moduloInfo(m.id);
+      if (m.fixo) return '<tr><td style="padding:4px 8px">' + m.rotulo + '</td><td style="padding:4px 8px"><span style="color:var(--green,#2f9e44)"><i class="ti ti-circle-check"></i> Liberado</span></td><td></td></tr>';
+      return '<tr><td style="padding:4px 8px">' + m.rotulo + '</td>' +
+        '<td style="padding:4px 8px"><select id="mod-sit-' + m.id + '" style="' + inp + '">' +
+          '<option value="dev"' + (i.situacao === 'dev' ? ' selected' : '') + '>Em desenvolvimento</option>' +
+          '<option value="liberado"' + (i.situacao === 'liberado' ? ' selected' : '') + '>Liberado</option></select></td>' +
+        '<td style="padding:4px 8px"><input id="mod-test-' + m.id + '" value="' + escHtml(i.testadores.join(', ')) + '" placeholder="testadores (e-mails, separados por vírgula)" title="Enquanto estiver em desenvolvimento, só a DIPEO e estes e-mails usam o módulo" style="' + inp + ';width:420px"></td></tr>';
+    }).join('') + '</tbody></table>' +
+    '<button class="btn sm primary" style="margin-top:6px" onclick="modulos_salvar()"><i class="ti ti-device-floppy"></i> Salvar situação dos módulos</button>';
+}
+async function modulos_salvar() {
+  if (!souDIPEO()) return;
+  const dados = { atualizadoEm: new Date().toISOString(), atualizadoPor: S.user?.email || '' };
+  MODULOS.filter(m => !m.fixo).forEach(m => {
+    dados[m.id] = {
+      situacao: document.getElementById('mod-sit-' + m.id).value === 'liberado' ? 'liberado' : 'dev',
+      testadores: document.getElementById('mod-test-' + m.id).value.split(/[,;\s]+/).map(s => s.trim().toLowerCase()).filter(s => s.includes('@')),
+    };
+  });
   try {
     const { db, doc, setDoc } = window.FB;
-    await setDoc(doc(db, 'usuarios', uid), { escopoEditorDMC: escopo }, { merge: true });
-    const u = (S.usuarios || []).find(u => u.uid === uid);
-    if (u) u.escopoEditorDMC = escopo;
-    if (uid === S.user?.uid && S.userDoc) { S.userDoc.escopoEditorDMC = escopo; editorDMC_aplicarEscopoUI(); popularSelectEditorDMCCidade(); }
-    _escopoDMCEdicao = null;
-    closeModal('modal-escopo-editor-dmc');
-    renderUsuariosPanel();
-    toast('✓ Escopo salvo — vale para o Supervisor depois que ele recarregar o app');
+    await setDoc(doc(db, 'meta', 'modulos'), dados);
+    S.modulos = dados;
+    if (document.activeElement) document.activeElement.blur();
+    modulos_aplicar(); modulos_renderPainel(); renderUsuariosPanel();
+    toast('✓ Situação dos módulos salva');
   } catch (err) {
-    toast('⚠️ Não consegui salvar o escopo: ' + (err.message || err));
+    toast('⚠️ Não consegui salvar: ' + (err.message || err));
   }
 }
 
@@ -13956,19 +14174,19 @@ const MACRO_AGENCIAS_PADRAO = { SEPES: ['AGSU', 'AMSE'] };   // pré-marcadas na
 const MACRO_CAMPOS_GEOFON = ['cidadeId', 'bidirecional', 'obs', 'apelidos'];
 
 function macroVisivel() {
-  return S.user?.email === EMAIL_DIPEO || temRecurso(RECURSO_MACRO);
+  return moduloPodeUsar('macromedicao') || temRecurso(RECURSO_MACRO);
 }
 function macro_podeImportar() {
   return S.userDoc?.role === 'admin' || S.user?.email === EMAIL_DIPEO;
 }
-// Mesma regra do Editor de DMC: admin edita tudo; supervisor só nas cidades do escopo.
+// Admin edita tudo; supervisor com a chave "Editar Macromedição" nas cidades dele (permissões).
 function macro_podeEditarMacro(m) {
   if (macro_podeImportar()) return true;
-  return !!(m && m.cidadeId && editorDMC_podeEditarCidade(m.cidadeId));
+  return !!(m && m.cidadeId && macro_podeEditarCidade(m.cidadeId));
 }
 function macro_aplicarVisibilidade() {
   const tab = document.querySelector('[data-tab="macromedicao"]');
-  if (tab) tab.classList.toggle('hidden', !macroVisivel() || S.userDoc?.role === 'tecnico');
+  modulo_marcarAba(tab, S.userDoc?.role === 'tecnico' ? 'oculta' : (macroVisivel() ? 'normal' : 'bloqueada'));
 }
 
 function macro_estado() {
@@ -14539,7 +14757,7 @@ async function macro_salvarEditar() {
     obs: document.getElementById('macro-ed-obs').value.trim(),
     editadoEm: Date.now(), editadoPor: S.user?.email || ''
   };
-  if (!macro_podeEditarMacro(m) || (dados.cidadeId && !macro_podeImportar() && !editorDMC_podeEditarCidade(dados.cidadeId))) { toast('Sem permissão para este município.'); return; }
+  if (!macro_podeEditarMacro(m) || (dados.cidadeId && !macro_podeImportar() && !macro_podeEditarCidade(dados.cidadeId))) { toast('Sem permissão para este município.'); return; }
   try {
     await window.FB.setDoc(window.FB.doc(window.FB.db, 'macros', m._id), dados, { merge: true });
     Object.assign(m, dados);
@@ -16378,7 +16596,7 @@ function campo_handleArquivo(input) {
 // Supervisor, quando a Macromedição for liberada ao setor, vê só esta seção.
 function macro_noEscopo(m) {
   if (macro_podeImportar()) return true;
-  return !!(m && m.cidadeId && editorDMC_podeEditarCidade(m.cidadeId));
+  return !!(m && m.cidadeId && macro_podeEditarCidade(m.cidadeId));
 }
 function macro_ehCampo(m) { return !m.virtual && (m.medicaoCampo || (m.leiturasCampo || []).length > 0); }
 function vol_ipdSistema(sid) {
@@ -16393,7 +16611,7 @@ function vol_ipdDoMes(m, mes) {
 }
 function macro_podeEditarSistema(s) {
   if (macro_podeImportar()) return true;
-  return (s.cidades || []).some(id => editorDMC_podeEditarCidade(id));
+  return (s.cidades || []).some(id => macro_podeEditarCidade(id));
 }
 async function vol_salvarIpdSistema(id, valor) {
   const s = macro_estado().sistemas.find(x => x._id === id);
@@ -16420,7 +16638,7 @@ function virt_render() {
   const V = S._virt, M = macro_estado();
   if (!V) return;
   document.getElementById('virt-titulo').textContent = V._id ? 'Editar ponto virtual' : 'Novo ponto virtual';
-  const cids = [...S.cidades].filter(c => macro_podeImportar() || editorDMC_podeEditarCidade(c.id)).sort((a, b) => textoBusca(a.nome).localeCompare(textoBusca(b.nome)));
+  const cids = [...S.cidades].filter(c => macro_podeImportar() || macro_podeEditarCidade(c.id)).sort((a, b) => textoBusca(a.nome).localeCompare(textoBusca(b.nome)));
   const sis = [...M.sistemas].sort((a, b) => ((b.cidades || []).includes(V.cidadeId) - (a.cidades || []).includes(V.cidadeId)) || textoBusca(a.nome).localeCompare(textoBusca(b.nome)));
   document.getElementById('virt-corpo').innerHTML =
     '<p style="font-size:11.5px;color:var(--text2);line-height:1.6;margin-bottom:8px">Para regiões sem macromedidor. O volume do mês é <b>micromedido ÷ (1 − IPD)</b> e entra todo como <b>estimado</b>. Use o ponto nas regras como se fosse um macro.</p>' +
@@ -16435,7 +16653,7 @@ async function virt_salvar() {
   const V = S._virt, M = macro_estado();
   if (!V) return;
   if (!V.nome.trim() || !V.cidadeId || !V.sistemaId) { alert('Informe nome, município e sistema.'); return; }
-  if (!macro_podeImportar() && !editorDMC_podeEditarCidade(V.cidadeId)) { alert('Município fora do seu escopo.'); return; }
+  if (!macro_podeImportar() && !macro_podeEditarCidade(V.cidadeId)) { alert('Município fora do seu escopo.'); return; }
   const s = M.sistemas.find(x => x.sid === V.sistemaId) || {};
   const setor = setorAtual(), agora = Date.now();
   const pontoId = V._id ? M.macros.find(x => x._id === V._id).pontoId : 'VIRT' + agora.toString(36).toUpperCase();
@@ -17311,11 +17529,10 @@ const SETOR_ORIGENS_CONHECIDAS = {
 let mapSetor = null;
 
 // Setorização (2026-12-09): quem calibra (cadastro operacional) e quem só usa (simula fechamentos)
-// são coisas diferentes. Calibrar: só o DIPEO. Usar: DIPEO + lista provisória de supervisores, até
-// existir a liberação por módulo e cidade (outra conversa).
-const SETOR_USO_EMAILS = ['aaferreira@casan.com.br', 'fmcardoso@casan.com.br', 'ra110884@casan.com.br', 'pcosta@casan.com.br', 'lzanette@casan.com.br'];
+// são coisas diferentes. Calibrar: só o DIPEO. Usar: DIPEO + testadores enquanto o módulo estiver
+// "em desenvolvimento" (Usuários → Situação dos módulos; lista inicial em MODULOS_TESTADORES_PADRAO).
 function setorPodeCalibrar() { return S.user?.email === EMAIL_DIPEO; }
-function setorVisivel() { return setorPodeCalibrar() || SETOR_USO_EMAILS.includes(String(S.user?.email || '').toLowerCase()); }
+function setorVisivel() { return moduloPodeUsar('setorizacao'); }
 function setor_emCalib() {
   const st = setor_st();
   if (st.modoCalib == null) { try { st.modoCalib = localStorage.getItem('geofon_setor_modoCalib') === '1'; } catch(e) { st.modoCalib = false; } }
@@ -17341,7 +17558,7 @@ function setor_valvAberta(v, e) {
 }
 function setor_aplicarVisibilidade() {
   const tab = document.querySelector('[data-tab="setorizacao"]');
-  if (tab) tab.classList.toggle('hidden', !setorVisivel());
+  modulo_marcarAba(tab, S.userDoc?.role === 'tecnico' ? 'oculta' : (setorVisivel() ? 'normal' : 'bloqueada'));
 }
 function setor_st() {
   if (!S._setor) S._setor = { cidadeId: '', G: null, R: null, origens: [], estado: {}, tol: Object.assign({}, SETOR_TOL_PADRAO),
@@ -19241,6 +19458,8 @@ function redesenharLeaksPendentes() {
 }
 
 function switchTab(tabId, tabsId) {
+  const tabAlvo = document.querySelector(`#${tabsId} [data-tab="${tabId}"]`);
+  if (tabAlvo && tabAlvo.dataset.bloqueado === '1') { toast('🔒 Em desenvolvimento — em breve'); return; }
   document.querySelectorAll('.panel').forEach(p=>{p.style.display='';p.classList.remove('active')});
   document.querySelectorAll(`#${tabsId} .tab`).forEach(t=>t.classList.remove('active'));
   const panel=document.getElementById(tabId);
@@ -19252,7 +19471,7 @@ function switchTab(tabId, tabsId) {
   if(tabId==='editor-dmc'){initEditorDMCMap();setTimeout(()=>{if(mapEditorDMC)mapEditorDMC.invalidateSize();},100);}
   const redesenhados = redesenharLeaksPendentes();
   if(tabId==='manage' && !redesenhados.has('manage')) renderManage();
-  if(tabId==='usuarios') renderUsuariosPanel();
+  if(tabId==='usuarios') { renderUsuariosPanel(); modulos_renderPainel(); }
   if(tabId==='macromedicao') macro_abrirAba();
   if(tabId==='setorizacao') setor_abrirAba();
   if(tabId==='campanhas-pc') { renderProgEquipesCheckboxes(); renderCampanhasProgramadasDesktop(); }

@@ -76,6 +76,23 @@ await caso('admin: mudar cidade', S, () => setDoc(doc(db(adminS), 'usuarios', te
 await caso('admin: mudar equipe', S, () => setDoc(doc(db(adminS), 'usuarios', tecS.uid), { equipe: 'EQ1' }, { merge: true }));
 await caso('admin: mudar cor da campanha', S, () => setDoc(doc(db(adminS), 'usuarios', tecS.uid), { corCampanha: '#ff0000' }, { merge: true }));
 await caso('admin: escopo do Editor DMC', S, () => setDoc(doc(db(adminS), 'usuarios', supS.uid), { escopoEditorDMC: { cidades: ['CIA'] } }, { merge: true }));
+// Permissões do supervisor (etapa 1, 09/12/2026)
+const permX = { todoSetor: false, regionais: [], cidades: ['ICA'], chaves: { programaBase: true, dmc: true, macro: false, setorizacao: false }, atualizadoEm: 'x', atualizadoPor: 'admin@casan.com.br' };
+await caso('admin: gravar permissões de supervisor', S, () => setDoc(doc(db(adminS), 'usuarios', supS.uid), { permissoes: permX, escopoEditorDMC: { regionais: [], cidades: ['ICA'] } }, { merge: true }));
+await caso('admin: mudar permissões de novo (todo o setor)', S, () => setDoc(doc(db(adminS), 'usuarios', supS.uid), { permissoes: { ...permX, todoSetor: true, cidades: [] } }, { merge: true }));
+await caso('supervisor: mudar as próprias permissões', N, () => setDoc(doc(db(supS), 'usuarios', supS.uid), { permissoes: { ...permX, chaves: { macro: true } } }, { merge: true }));
+await caso('técnico: se dar permissões', N, () => setDoc(doc(db(tecS), 'usuarios', tecS.uid), { permissoes: permX }, { merge: true }));
+await caso('admin SEPEN: permissões de supervisor SEPES', N, () => setDoc(doc(db(adminN), 'usuarios', supS.uid), { permissoes: permX }, { merge: true }));
+await caso('DIPEO: gravar permissões (migração)', S, () => setDoc(doc(db(dipeo), 'usuarios', supS.uid), { permissoes: permX }, { merge: true }));
+await caso('admin: permissões + mudar setor junto', N, () => setDoc(doc(db(adminS), 'usuarios', supS.uid), { permissoes: permX, setor: 'SEPEN' }, { merge: true }));
+// Situação dos módulos (meta/modulos)
+const modX = { macromedicao: { situacao: 'dev', testadores: [] }, setorizacao: { situacao: 'dev', testadores: ['sup@casan.com.br'] } };
+await caso('DIPEO: gravar situação dos módulos', S, () => setDoc(doc(db(dipeo), 'meta', 'modulos'), modX));
+await caso('admin: gravar situação dos módulos', N, () => setDoc(doc(db(adminS), 'meta', 'modulos'), { ...modX, macromedicao: { situacao: 'liberado' } }));
+await caso('supervisor: gravar situação dos módulos', N, () => setDoc(doc(db(supS), 'meta', 'modulos'), modX));
+await caso('técnico: ler situação dos módulos', S, () => getDoc(doc(db(tecS), 'meta', 'modulos')));
+await caso('supervisor: ler situação dos módulos', S, () => getDoc(doc(db(supS), 'meta', 'modulos')));
+await caso('pendente (conta sem cadastro): ler situação dos módulos', N, () => getDoc(doc(env.authenticatedContext('u_semcadastro', { email: 'x@gmail.com', email_verified: true }).firestore(), 'meta', 'modulos')));
 await caso('admin: promover a supervisor', S, () => setDoc(doc(db(adminS), 'usuarios', tecS2.uid), { role: 'supervisor' }, { merge: true }));
 await caso('admin: papel inventado', N, () => setDoc(doc(db(adminS), 'usuarios', tecS2.uid), { role: 'dono' }, { merge: true }));
 await caso('admin: mudar setor de usuário', N, () => setDoc(doc(db(adminS), 'usuarios', tecS2.uid), { setor: 'SEPEN' }, { merge: true }));

@@ -49,7 +49,8 @@ service cloud.firestore {
     //   seletor de setor da Fase 3) e com o próprio e-mail;
     // - ninguém edita o próprio cadastro (o app nunca faz isso para técnico/supervisor);
     // - admin edita usuários do próprio setor: papel (só os 4 papéis válidos), cidade,
-    //   equipe, cor da campanha e escopo do Editor DMC — NÃO o setor;
+    //   equipe, cor da campanha, escopo do Editor DMC e permissões (cidades + chaves de
+    //   edição do supervisor, 09/12/2026) — NÃO o setor;
     // - DIPEO edita qualquer usuário, inclusive o setor.
     match /usuarios/{userId} {
       allow read: if estouLogado() && (request.auth.uid == userId || souDipeo() || (souAdmin() && resource.data.setor == meuSetor()));
@@ -61,7 +62,7 @@ service cloud.firestore {
         || (souAdmin() && resource.data.setor == meuSetor() && mantemSetor()
             && request.resource.data.role in ['pendente', 'tecnico', 'supervisor', 'admin']
             && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['role', 'cidade', 'equipe', 'corCampanha', 'escopoEditorDMC']));
+                 .hasOnly(['role', 'cidade', 'equipe', 'corCampanha', 'escopoEditorDMC', 'permissoes']));
       allow delete: if souDipeo() || (souAdmin() && resource.data.setor == meuSetor());
     }
 

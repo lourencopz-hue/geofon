@@ -6857,7 +6857,9 @@ function populateSelects() {
     if (!el) return;
     const cur = el.value;
     while (el.options.length > 1) el.remove(1);
-    S.cidades.forEach(c => {
+    // Programar campanha: só as cidades em que o usuário tem a chave (permissões, 09/12).
+    // As demais listas são filtros de visualização ou registro — todos veem todas.
+    (id === 'prog-cidade' ? cidadesParaProgramar() : S.cidades).forEach(c => {
       const o = document.createElement('option');
       o.value = c.id; o.textContent = c.nome;
       el.appendChild(o);
@@ -6907,12 +6909,17 @@ function popularSelectRegionais() {
 }
 
 // Quando a regional é escolhida, filtra o select de cidade para mostrar só as daquela regional
+// Cidades oferecidas em "Programar campanha": só onde o usuário tem a chave Editar programa base
+function cidadesParaProgramar() {
+  return S.userDoc?.role === 'admin' ? S.cidades : S.cidades.filter(c => podeProgramaBase(c.id));
+}
 function onFiltroRegionalChange(idRegional, idCidade) {
   const regional = document.getElementById(idRegional).value;
   const selCidade = document.getElementById(idCidade);
   if (!selCidade) return;
-  const cidadesFiltradas = regional ? S.cidades.filter(c => c.regional === regional) : S.cidades;
-  selCidade.innerHTML = '<option value="">Todas as cidades</option>' +
+  const base = idCidade === 'prog-cidade' ? cidadesParaProgramar() : S.cidades;
+  const cidadesFiltradas = regional ? base.filter(c => c.regional === regional) : base;
+  selCidade.innerHTML = '<option value="">' + (idCidade === 'prog-cidade' ? 'Selecione a cidade...' : 'Todas as cidades') + '</option>' +
     cidadesFiltradas.map(c => `<option value="${c.id}">${escHtml(c.nome)}</option>`).join('');
 }
 
@@ -14799,7 +14806,9 @@ function macro_abrirEditar(id) {
     '<b>DMC (Gestão de Ativos):</b> ' + escHtml(m.dmcAtivos || '—') + (m.codigoDmcGis ? ' · GIS ' + escHtml(m.codigoDmcGis) : '') + '<br>' +
     '<b>Equipamento no local:</b><br>' + eq +
     '<div style="color:var(--text3);font-size:11px;margin-top:4px">Esses dados vêm da planilha e são atualizados a cada importação.</div>';
-  const cids = [...S.cidades].sort((a, b) => textoBusca(a.nome).localeCompare(textoBusca(b.nome)));
+  // Município do macro: só os que o usuário pode editar (admin/DIPEO: todos)
+  const cids = [...S.cidades].filter(c => macro_podeImportar() || macro_podeEditarCidade(c.id) || c.id === m.cidadeId)
+    .sort((a, b) => textoBusca(a.nome).localeCompare(textoBusca(b.nome)));
   const sel = document.getElementById('macro-ed-cidade');
   const sis = M.sistemas.find(s => s.sid === m.sistemaId);
   const doSis = new Set((sis && sis.cidades) || []);

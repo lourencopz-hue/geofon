@@ -3626,6 +3626,13 @@ async function adicionarTipoManual() {
 // Grava qualquer alteração de cidade/equipe diretamente no Firestore
 async function salvarCidadeFirestore(cidade) {
   const { db, doc, setDoc } = window.FB;
+  if (S.userDoc?.role !== 'admin') {
+    // Etapa 3 das permissões (09/12): o banco só deixa o supervisor com a chave DMC gravar a
+    // lista de DMCs da cidade — sem chave, nem tenta (antes dava erro de permissão no console).
+    if (!possoEditar('dmc', cidade.id)) return;
+    await setDoc(doc(db, 'cidades', cidade.id), { dmcs: cidade.dmcs }, { merge: true });
+    return;
+  }
   await setDoc(doc(db, 'cidades', cidade.id), cidade);
 }
 async function salvarEquipeFirestore(equipe) {
@@ -3693,14 +3700,14 @@ function iniciarSincronizacaoCamadas() {
       if (l.removida) return;
       const tipo = l.tipo === 'redes' ? 'redes' : 'dmc';
       const existente = metadadosAnteriores[docSnap.id];
-      if (l.validada === false && S.cidades.length && (l.criadoPor || '') !== (S.user?.uid || '') && !podeGerirCamada({ cidade: l.cidade || '' })) {
+      if (l.validada === false && S.cidades.length && (l.criadoPor || '') !== (S.user?.uid || '') && !podeGerirCamada({ cidade: l.cidade || '', tipo })) {
         if (existente) removerGeometriaDoMapa(existente);
         return;
       }
       // Mantém a geometria já carregada (lgField/lgPC/_geojson) se essa camada já tinha
       // sido aberta antes; senão, fica null até o usuário pedir para visualizar.
       const item = {
-        id: docSnap.id, nome: l.nome, cidade: l.cidade || '',
+        id: docSnap.id, nome: l.nome, cidade: l.cidade || '', tipo,
         validada: l.validada !== false, criadoPorNome: l.criadoPorNome || '', criadoPor: l.criadoPor || '',
         // Data/autor — usados na aba Gestão pra mostrar quando cada rede/DMC foi
         // cadastrado ou teve a curva atualizada, e por quem (melhoria pedida pelo
@@ -5467,7 +5474,13 @@ function podeProgramaBaseAlguma() {
   const p = perm_doUsuario(u);
   return !!p.chaves.programaBase && (p.todoSetor || S.cidades.some(c => perm_contemCidade(p, c.id)));
 }
-function podeGerirCamada(item) { return podeProgramaBaseNoItem((item && item.cidade) || ''); }
+// ETAPA3_PERMISSOES (09/12): camada de DMC também com a chave DMC (igual à regra do banco).
+// Antes, o DMC novo salvo no Editor por quem só tinha a chave DMC entrava pendente.
+function podeGerirCamada(item) {
+  const cid = (item && item.cidade) || '';
+  if (podeProgramaBaseNoItem(cid)) return true;
+  return !!item && item.tipo !== 'redes' && !!cid && possoEditar('dmc', cid);
+}
 function ehMinhaCamadaPendente(item) { return !!item && !item.validada && !!item.criadoPor && item.criadoPor === S.user?.uid; }
 function macro_podeEditarCidade(cidadeId) { return possoEditar('macro', cidadeId); }
 // true se o usuário pode editar DMC em pelo menos uma cidade cadastrada
@@ -7508,7 +7521,7 @@ async function filaProcessar(manual) {
           // Erro que não se resolve tentando de novo — separa o item e avisa
           item.erro = (err.message || code);
           await filaSalvarProgresso(item);
-          toast('⚠️ Um ponto guardado não pôde ser enviado (sem permissão). Toque no aviso vermelho para ver.', 5000);
+          toast('⚠️ Um ponto guardado não pôde ser enviado: o banco recusou (sem permissão nesta cidade, ou passou o prazo de 24h para editar). Toque no aviso vermelho para ver.', 7000);
           continue;
         }
         console.warn('Fila: envio adiado (rede)', err);
@@ -9108,7 +9121,7 @@ async function salvarCamadaFirestore(geojson, tipo, nome, cidadeId, meta) {
   // pendentes até alguém de nível superior confirmar (mas já aparecem no mapa de quem
   // optar por vê-las — a validação é um aviso de revisão, não um bloqueio de uso).
   // Etapa 2 das permissões: entra validada só para quem tem a chave na cidade da camada
-  const validada = podeGerirCamada({ cidade: cidadeId || '' });
+  const validada = podeGerirCamada({ cidade: cidadeId || '', tipo });
   await setDoc(doc(db, 'camadas', id), {
     tipo, nome, cidade: cidadeId || '', geojsonUrl,
     ...(bboxDeGeojson(geojson) ? { bbox: bboxDeGeojson(geojson) } : {}),

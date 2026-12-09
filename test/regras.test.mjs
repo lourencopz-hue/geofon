@@ -17,6 +17,17 @@ const PERFIS = {
   tecS2:    { uid: 'u_tecS2', email: 'tec2@casan.com.br', role: 'tecnico', setor: 'SEPES' },
   adminN:   { uid: 'u_adminN', email: 'adminN@casan.com.br', role: 'admin', setor: 'SEPEN' },
   pend:     { uid: 'u_pend', email: 'pend@gmail.com', role: 'pendente', setor: 'SEPES' },
+  // Etapa 3: supervisores com permissões gravadas
+  supCIA:   { uid: 'u_supCIA', email: 'supcia@casan.com.br', role: 'supervisor', setor: 'SEPES',
+              permissoes: { todoSetor: false, regionais: [], cidades: ['CIA'], chaves: { programaBase: true, dmc: false, macro: false, setorizacao: false } } },
+  supNada:  { uid: 'u_supNada', email: 'supnada@casan.com.br', role: 'supervisor', setor: 'SEPES',
+              permissoes: { todoSetor: false, regionais: [], cidades: ['CIA'], chaves: { programaBase: false, dmc: false, macro: false, setorizacao: false } } },
+  supAMSE:  { uid: 'u_supAMSE', email: 'supamse@casan.com.br', role: 'supervisor', setor: 'SEPES',
+              permissoes: { todoSetor: false, regionais: ['AMSE'], cidades: [], chaves: { programaBase: true, dmc: true, macro: false, setorizacao: false } } },
+  supDMC:   { uid: 'u_supDMC', email: 'supdmc@casan.com.br', role: 'supervisor', setor: 'SEPES',
+              permissoes: { todoSetor: false, regionais: [], cidades: ['CIA'], chaves: { programaBase: false, dmc: true, macro: false, setorizacao: false } } },
+  supTodo:  { uid: 'u_supTodo', email: 'suptodo@casan.com.br', role: 'supervisor', setor: 'SEPES',
+              permissoes: { todoSetor: true, regionais: [], cidades: [], chaves: { programaBase: true, dmc: false, macro: false, setorizacao: false } } },
 };
 const db = (p) => env.authenticatedContext(p.uid, { email: p.email, email_verified: true }).firestore();
 const estranho = () => env.authenticatedContext('u_novo', { email: 'novo@gmail.com', email_verified: true }).firestore();
@@ -26,13 +37,25 @@ async function semear() {
   await env.clearFirestore();
   await env.withSecurityRulesDisabled(async (ctx) => {
     const f = ctx.firestore();
-    for (const p of Object.values(PERFIS)) await setDoc(doc(f, 'usuarios', p.uid), { nome: p.uid, email: p.email, role: p.role, setor: p.setor, cidade: '', equipe: '' });
+    for (const p of Object.values(PERFIS)) await setDoc(doc(f, 'usuarios', p.uid), { nome: p.uid, email: p.email, role: p.role, setor: p.setor, cidade: '', equipe: '', ...(p.permissoes ? { permissoes: p.permissoes } : {}) });
     await setDoc(doc(f, 'meta', 'contadores'), { inicializado: true });
     await setDoc(doc(f, 'meta', 'sequencias'), { CIA: 20, ICA: 7 });
     await setDoc(doc(f, 'meta', 'config_SEPES'), { org: 'CASAN' });
     await setDoc(doc(f, 'meta', 'config_SEPEN'), { org: 'CASAN' });
     await setDoc(doc(f, 'meta', 'migracaoSetores'), { concluida: true });
-    await setDoc(doc(f, 'cidades', 'CIA'), { nome: 'Criciúma', setor: 'SEPES' });
+    await setDoc(doc(f, 'cidades', 'CIA'), { nome: 'Criciúma', setor: 'SEPES', regional: 'AGSU', dmcs: [{ nome: 'Centro' }] });
+    await setDoc(doc(f, 'cidades', 'BNO'), { nome: 'Braço do Norte', setor: 'SEPES', regional: 'AMSE', dmcs: [] });
+    const agoraMs = Date.now();
+    await setDoc(doc(f, 'leaks', 'CIA-X'), { id: 'CIA-X', setor: 'SEPES', cidade: 'CIA', tipo: 'Ramal', dmc: 'Centro', criadoPor: 'u_tecS', editavelAte: 0 });
+    await setDoc(doc(f, 'leaks', 'BNO-X'), { id: 'BNO-X', setor: 'SEPES', cidade: 'BNO', tipo: 'Ramal', dmc: 'A', criadoPor: 'u_tecS', editavelAte: 0 });
+    await setDoc(doc(f, 'leaks', 'BNO-MEU'), { id: 'BNO-MEU', setor: 'SEPES', cidade: 'BNO', tipo: 'Ramal', criadoPor: 'u_supNada', editavelAte: agoraMs + 3600e3 });
+    await setDoc(doc(f, 'camadas', 'camCIA'), { nome: 'dmc cia', tipo: 'dmc', cidade: 'CIA', setor: 'SEPES', validada: false, criadoPor: 'u_tecS' });
+    await setDoc(doc(f, 'camadas', 'camBNO'), { nome: 'dmc bno', tipo: 'dmc', cidade: 'BNO', setor: 'SEPES', validada: false, criadoPor: 'u_tecS' });
+    await setDoc(doc(f, 'camadas', 'redeCIA'), { nome: 'rede cia', tipo: 'redes', cidade: 'CIA', setor: 'SEPES', validada: false, criadoPor: 'u_tecS' });
+    await setDoc(doc(f, 'camadas', 'camMinha'), { nome: 'minha', tipo: 'dmc', cidade: 'BNO', setor: 'SEPES', validada: false, criadoPor: 'u_supNada' });
+    await setDoc(doc(f, 'campanhas', 'progCIA'), { setor: 'SEPES', programada: true, cidade: 'CIA', status: 'pendente', participantes: [], execucoesIds: [] });
+    await setDoc(doc(f, 'campanhas', 'progBNO'), { setor: 'SEPES', programada: true, cidade: 'BNO', status: 'pendente', participantes: [], execucoesIds: [] });
+    await setDoc(doc(f, 'campanhas', 'execBNO'), { setor: 'SEPES', cidade: 'BNO', usuarioUid: 'u_tecS', ativa: true });
     await setDoc(doc(f, 'leaks', 'CIA-EQ1-VAZ001'), { id: 'CIA-EQ1-VAZ001', setor: 'SEPES', tipo: null, pendenteComplementacao: true, criadoPor: 'u_tecS', editavelAte: 0 });
     await setDoc(doc(f, 'leaks', 'CIA-EQ1-VAZ002'), { id: 'CIA-EQ1-VAZ002', setor: 'SEPES', tipo: 'Ramal', pendenteComplementacao: false, criadoPor: 'u_tecS', editavelAte: Date.now() + 3600e3 });
     await setDoc(doc(f, 'leaks', 'CIA-EQ1-VAZ003'), { id: 'CIA-EQ1-VAZ003', setor: 'SEPES', tipo: 'Rede', pendenteComplementacao: false, criadoPor: 'u_tecS', editavelAte: 0 });
@@ -52,7 +75,7 @@ async function caso(nome, deve, fn) {
 const S = true, N = false;
 
 await semear();
-const { dipeo, adminS, supS, tecS, tecS2, adminN, pend } = PERFIS;
+const { dipeo, adminS, supS, tecS, tecS2, adminN, pend, supCIA, supNada, supAMSE, supDMC, supTodo } = PERFIS;
 
 // ---------- USUÁRIOS ----------
 // Primeiro login (como o app cria hoje)
@@ -154,7 +177,7 @@ await caso('supervisor: mover camada de setor', N, () => setDoc(doc(db(supS), 'c
 await caso('técnico: iniciar campanha', S, () => setDoc(doc(db(tecS), 'campanhas', 'camp2'), { setor: 'SEPES', usuarioUid: tecS.uid, ativa: true, pontosStr: '[]' }));
 await caso('técnico: checkpoint da campanha', S, () => setDoc(doc(db(tecS), 'campanhas', 'camp1'), { pontosStr: '[[1,2]]', atualizadoEm: serverTimestamp() }, { merge: true }));
 await caso('colega: mexer na campanha alheia', N, () => setDoc(doc(db(tecS2), 'campanhas', 'camp1'), { ativa: false }, { merge: true }));
-await caso('técnico: iniciar campanha programada', S, () => setDoc(doc(db(tecS2), 'campanhas', 'prog1'), { status: 'em_andamento', usuarioUid: tecS2.uid }, { merge: true }));
+await caso('técnico: iniciar campanha programada', S, () => setDoc(doc(db(tecS2), 'campanhas', 'prog1'), { status: 'em_andamento', execucoesIds: ['x1'], participantes: [{ uid: tecS2.uid }] }, { merge: true }));
 await caso('técnico: mover campanha de setor', N, () => setDoc(doc(db(tecS), 'campanhas', 'camp1'), { setor: 'SEPEN' }, { merge: true }));
 await caso('admin: encerrar campanha presa', S, () => setDoc(doc(db(adminS), 'campanhas', 'camp1'), { ativa: false }, { merge: true }));
 
@@ -164,6 +187,61 @@ await caso('admin: editar cidade', S, () => setDoc(doc(db(adminS), 'cidades', 'C
 await caso('supervisor: ler macro', S, () => getDoc(doc(db(supS), 'macros', 'm1')));
 await caso('técnico: ler macro', N, () => getDoc(doc(db(tecS), 'macros', 'm1')));
 await caso('admin: ler setorização inexistente', S, () => getDoc(doc(db(adminS), 'setorizacao', 'nao-existe')));
+
+// ---------- ETAPA 3: permissões por cidade ----------
+await semear();
+const mud = (x) => ({ obs: 'mudou ' + x });
+// pontos completos de outra pessoa
+await caso('E3 supCIA: editar ponto de outro em CIA', S, () => setDoc(doc(db(supCIA), 'leaks', 'CIA-X'), mud(1), { merge: true }));
+await caso('E3 supCIA: editar ponto de outro em BNO', N, () => setDoc(doc(db(supCIA), 'leaks', 'BNO-X'), mud(2), { merge: true }));
+await caso('E3 supCIA: levar ponto de CIA para BNO', N, () => setDoc(doc(db(supCIA), 'leaks', 'CIA-X'), { cidade: 'BNO' }, { merge: true }));
+await caso('E3 supNada: editar ponto de outro em CIA', N, () => setDoc(doc(db(supNada), 'leaks', 'CIA-X'), mud(3), { merge: true }));
+await caso('E3 supNada: editar o próprio ponto em 24h (fora das cidades)', S, () => setDoc(doc(db(supNada), 'leaks', 'BNO-MEU'), mud(4), { merge: true }));
+await caso('E3 supNada: marcar consertado em BNO (piso)', S, () => setDoc(doc(db(supNada), 'leaks', 'BNO-X'), { consertado: true }, { merge: true }));
+await caso('E3 supAMSE (regional): editar ponto em BNO', S, () => setDoc(doc(db(supAMSE), 'leaks', 'BNO-X'), mud(5), { merge: true }));
+await caso('E3 supAMSE (regional): editar ponto em CIA', N, () => setDoc(doc(db(supAMSE), 'leaks', 'CIA-X'), mud(6), { merge: true }));
+await caso('E3 supTodo: editar ponto em BNO', S, () => setDoc(doc(db(supTodo), 'leaks', 'BNO-X'), mud(7), { merge: true }));
+await caso('E3 supS (sem permissões gravadas): editar ponto (como antes)', S, () => setDoc(doc(db(supS), 'leaks', 'BNO-X'), mud(8), { merge: true }));
+await caso('E3 supDMC: renomear DMC no ponto de CIA (só campo dmc)', S, () => setDoc(doc(db(supDMC), 'leaks', 'CIA-X'), { dmc: 'Centro 2' }, { merge: true }));
+await caso('E3 supDMC: mudar outro campo do ponto de CIA', N, () => setDoc(doc(db(supDMC), 'leaks', 'CIA-X'), mud(9), { merge: true }));
+await caso('E3 supDMC: renomear DMC no ponto de BNO', N, () => setDoc(doc(db(supDMC), 'leaks', 'BNO-X'), { dmc: 'B' }, { merge: true }));
+await caso('E3 técnico: editar ponto completo de outro', N, () => setDoc(doc(db(tecS2), 'leaks', 'CIA-X'), mud(10), { merge: true }));
+await caso('E3 admin: editar ponto em BNO', S, () => setDoc(doc(db(adminS), 'leaks', 'BNO-X'), mud(11), { merge: true }));
+// camadas
+await caso('E3 supCIA: validar camada de CIA', S, () => setDoc(doc(db(supCIA), 'camadas', 'camCIA'), { validada: true }, { merge: true }));
+await caso('E3 supCIA: validar camada de BNO', N, () => setDoc(doc(db(supCIA), 'camadas', 'camBNO'), { validada: true }, { merge: true }));
+await caso('E3 supCIA: remover rede de CIA', S, () => setDoc(doc(db(supCIA), 'camadas', 'redeCIA'), { removida: true }, { merge: true }));
+await caso('E3 supDMC: validar camada DMC de CIA (chave DMC)', S, () => setDoc(doc(db(supDMC), 'camadas', 'camCIA'), { validada: true }, { merge: true }));
+await caso('E3 supDMC: validar camada DMC de BNO', N, () => setDoc(doc(db(supDMC), 'camadas', 'camBNO'), { validada: true }, { merge: true }));
+await caso('E3 supDMC: validar REDE de CIA (DMC não vale p/ rede)', N, () => setDoc(doc(db(supDMC), 'camadas', 'redeCIA'), { validada: true }, { merge: true }));
+await caso('E3 supNada: renomear camada de CIA', N, () => setDoc(doc(db(supNada), 'camadas', 'camCIA'), { nome: 'outro nome' }, { merge: true }));
+await caso('E3 supNada: remover a própria camada pendente', S, () => setDoc(doc(db(supNada), 'camadas', 'camMinha'), { removida: true }, { merge: true }));
+await caso('E3 supNada: auto-validar a própria camada', N, () => setDoc(doc(db(supNada), 'camadas', 'camMinha'), { validada: true }, { merge: true }));
+await caso('E3 técnico: completar bbox de camada', S, () => setDoc(doc(db(tecS), 'camadas', 'camBNO'), { bbox: [1, 2, 3, 4] }, { merge: true }));
+await caso('E3 supNada: criar camada já validada em CIA', N, () => setDoc(doc(db(supNada), 'camadas', 'novaX'), { nome: 'x', tipo: 'dmc', cidade: 'CIA', setor: 'SEPES', validada: true, criadoPor: supNada.uid }));
+await caso('E3 supNada: criar camada pendente em CIA', S, () => setDoc(doc(db(supNada), 'camadas', 'novaY'), { nome: 'y', tipo: 'dmc', cidade: 'CIA', setor: 'SEPES', validada: false, criadoPor: supNada.uid }));
+await caso('E3 supDMC: criar DMC já validado em CIA (Editor)', S, () => setDoc(doc(db(supDMC), 'camadas', 'novaZ'), { nome: 'z', tipo: 'dmc', cidade: 'CIA', setor: 'SEPES', validada: true, criadoPor: supDMC.uid }));
+await caso('E3 supCIA: criar camada validada em BNO', N, () => setDoc(doc(db(supCIA), 'camadas', 'novaW'), { nome: 'w', tipo: 'redes', cidade: 'BNO', setor: 'SEPES', validada: true, criadoPor: supCIA.uid }));
+// campanhas
+await caso('E3 supCIA: programar campanha em CIA', S, () => setDoc(doc(db(supCIA), 'campanhas', 'p_novaCIA'), { setor: 'SEPES', programada: true, cidade: 'CIA', status: 'pendente' }));
+await caso('E3 supCIA: programar campanha em BNO', N, () => setDoc(doc(db(supCIA), 'campanhas', 'p_novaBNO'), { setor: 'SEPES', programada: true, cidade: 'BNO', status: 'pendente' }));
+await caso('E3 supNada: programar campanha em CIA', N, () => setDoc(doc(db(supNada), 'campanhas', 'p_nada'), { setor: 'SEPES', programada: true, cidade: 'CIA', status: 'pendente' }));
+await caso('E3 supCIA: remover programada de BNO', N, () => setDoc(doc(db(supCIA), 'campanhas', 'progBNO'), { removida: true }, { merge: true }));
+await caso('E3 supCIA: concluir programada de CIA', S, () => setDoc(doc(db(supCIA), 'campanhas', 'progCIA'), { status: 'concluida' }, { merge: true }));
+await caso('E3 técnico: aderir a programada (em andamento)', S, () => setDoc(doc(db(tecS2), 'campanhas', 'progBNO'), { status: 'em_andamento', participantes: [{ uid: tecS2.uid }], execucoesIds: ['e1'] }, { merge: true }));
+await caso('E3 técnico: concluir programada', N, () => setDoc(doc(db(tecS2), 'campanhas', 'progBNO'), { status: 'concluida' }, { merge: true }));
+await caso('E3 técnico: remover programada', N, () => setDoc(doc(db(tecS2), 'campanhas', 'progBNO'), { removida: true }, { merge: true }));
+await caso('E3 supCIA: encerrar campanha de outro em BNO', N, () => setDoc(doc(db(supCIA), 'campanhas', 'execBNO'), { ativa: false }, { merge: true }));
+await caso('E3 supAMSE: encerrar campanha de outro em BNO', S, () => setDoc(doc(db(supAMSE), 'campanhas', 'execBNO'), { ativa: false }, { merge: true }));
+await caso('E3 técnico: iniciar a própria campanha em BNO', S, () => setDoc(doc(db(tecS2), 'campanhas', 'minha_exec'), { setor: 'SEPES', cidade: 'BNO', usuarioUid: tecS2.uid, ativa: true }));
+// cadastro da cidade (lista de DMCs)
+await caso('E3 supDMC: gravar lista de DMCs de CIA', S, () => setDoc(doc(db(supDMC), 'cidades', 'CIA'), { dmcs: [{ nome: 'Centro' }, { nome: 'Novo' }] }, { merge: true }));
+await caso('E3 supDMC: gravar lista de DMCs de BNO', N, () => setDoc(doc(db(supDMC), 'cidades', 'BNO'), { dmcs: [{ nome: 'Novo' }] }, { merge: true }));
+await caso('E3 supDMC: mudar nome da cidade', N, () => setDoc(doc(db(supDMC), 'cidades', 'CIA'), { nome: 'Outra' }, { merge: true }));
+await caso('E3 supCIA (sem chave DMC): gravar DMCs de CIA', N, () => setDoc(doc(db(supCIA), 'cidades', 'CIA'), { dmcs: [] }, { merge: true }));
+await caso('E3 supAMSE (regional): gravar DMCs de BNO', S, () => setDoc(doc(db(supAMSE), 'cidades', 'BNO'), { dmcs: [{ nome: 'X' }] }, { merge: true }));
+await caso('E3 técnico: gravar DMCs de CIA', N, () => setDoc(doc(db(tecS), 'cidades', 'CIA'), { dmcs: [] }, { merge: true }));
+await caso('E3 admin: editar cidade', S, () => setDoc(doc(db(adminS), 'cidades', 'BNO'), { nome: 'Braço do Norte!' }, { merge: true }));
 
 console.log(`\n${ok} casos OK, ${falhas.length} falharam`);
 falhas.forEach(f => console.log('  ✗ ' + f));

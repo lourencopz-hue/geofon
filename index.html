@@ -19421,10 +19421,11 @@ function setor_semOrigemCardHTML() {
         : '<br>Nenhuma rede com água a menos de 60 m.') +
       '<div style="margin-top:4px"><button class="btn sm" onclick="setor_selecionarSetor(' + sel.id + ')"><i class="ti ti-x"></i> Tirar o destaque</button></div></div>';
   }
-  const lim = 12;
-  h += '<table class="data-table" style="width:100%;font-size:11.5px"><tbody>' + comps.slice(0, lim).map(c =>
-    '<tr' + (st.sel === c.id ? ' style="background:#e9ecef"' : '') + '><td>' + formatarExtensao(c.km) + '</td><td style="text-align:right"><button class="btn sm" title="Destacar no mapa" onclick="setor_selecionarSetor(' + c.id + ')"><i class="ti ti-focus-2"></i></button></td></tr>').join('') + '</tbody></table>' +
-    (comps.length > lim ? '<div style="font-size:11px;color:var(--text3)">+ ' + (comps.length - lim) + ' redes menores (' + formatarExtensao(comps.slice(lim).reduce((s, c) => s + c.km, 0)) + ')</div>' : '');
+  // Lista completa numa caixa com barra de rolagem (mantém a posição ao redesenhar o card)
+  h += '<div id="setor-semorig-lista" onscroll="setor_st()._semOrigScroll=this.scrollTop" style="max-height:320px;overflow-y:auto;border:1px solid var(--border);border-radius:6px">' +
+    '<table class="data-table" style="width:100%;font-size:11.5px;margin:0"><tbody>' + comps.map((c, i) =>
+    '<tr' + (st.sel === c.id ? ' style="background:#e9ecef"' : '') + '><td style="color:var(--text3);width:34px">' + (i + 1) + '</td><td>' + formatarExtensao(c.km) + '</td><td style="text-align:right"><button class="btn sm" title="Destacar no mapa" onclick="setor_selecionarSetor(' + c.id + ')"><i class="ti ti-focus-2"></i></button></td></tr>').join('') + '</tbody></table></div>';
+  setTimeout(() => { const el = document.getElementById('setor-semorig-lista'); if (el && st._semOrigScroll) el.scrollTop = st._semOrigScroll; }, 0);
   return h + '</div>';
 }
 function setor_irSemOrigemPerto() {

@@ -317,6 +317,14 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
 
 <div id="app">
 
+<!-- Aviso de solicitações de acesso pendentes (admin/DIPEO) — 16/12/2026 -->
+<div id="aviso-pendentes" class="hidden" style="position:fixed;top:58px;right:12px;z-index:1500;max-width:360px;display:flex;gap:8px;align-items:center;background:var(--amber-l,#FFF4E0);color:var(--amber-d,#8A5A00);border:1px solid rgba(186,117,23,.45);border-radius:10px;padding:8px 10px;box-shadow:0 4px 14px rgba(0,0,0,.15);font-size:12.5px">
+  <i class="ti ti-user-plus" style="font-size:18px;flex-shrink:0"></i>
+  <span id="aviso-pendentes-txt" style="flex:1;line-height:1.35"></span>
+  <button class="btn sm" onclick="avisoPendentes_ver()" style="font-size:11.5px;padding:4px 9px;white-space:nowrap">Ver</button>
+  <button onclick="avisoPendentes_fechar()" title="Esconder (volta a aparecer se chegar um pedido novo)" style="background:none;border:none;color:inherit;font-size:16px;cursor:pointer;padding:0 2px;line-height:1">×</button>
+</div>
+
 <!-- TOPBAR -->
 <div id="topbar">
   <i class="ti ti-droplet-search" style="font-size:20px"></i>
@@ -2702,9 +2710,80 @@ window.addEventListener('firebase-ready', () => {
     aplicarPermissoesUI();
     atualizarUserMenu();
     iniciarSincronizacaoFirestore();
+    avisoPendentes_iniciar(); // aviso de solicitações de acesso (admin/DIPEO)
     iniciarFilaOffline(); // envia pontos guardados no celular e recupera rascunho (app fechou na câmera)
   });
 });
+
+// ---------------- Aviso de solicitações de acesso pendentes (16/12/2026) ----------------
+// Admin: escuta os cadastros pendentes do PRÓPRIO setor (o do cadastro dele). DIPEO: escuta
+// os pendentes de TODOS os setores (as regras já deixam a DIPEO ler qualquer usuário), e
+// independe do setor que está sendo visualizado no seletor. Mostra um aviso fixo no canto
+// com a contagem e um botão para a tela Usuários; quando chega um pedido novo com o app
+// aberto, mostra também um toast. Fechar (×) esconde até a contagem aumentar.
+let unsubPendentes = null;
+S._pendentesLista = [];
+S._pendentesFechadoEm = 0; // quantos havia quando o aviso foi fechado
+function avisoPendentes_iniciar() {
+  if (unsubPendentes) { unsubPendentes(); unsubPendentes = null; }
+  const ehAdmin = S.userDoc?.role === 'admin';
+  if (!ehAdmin && !souDIPEO()) { avisoPendentes_render(); return; }
+  const { db, collection, query, where, onSnapshot } = window.FB;
+  const q = souDIPEO()
+    ? query(collection(db, 'usuarios'), where('role', '==', 'pendente'))
+    : query(collection(db, 'usuarios'), where('setor', '==', S.userDoc.setor || 'SEPES'), where('role', '==', 'pendente'));
+  let primeira = true;
+  unsubPendentes = onSnapshot(q, snap => {
+    const antes = S._pendentesLista.length;
+    S._pendentesLista = snap.docs.map(d => ({ uid: d.id, ...d.data() }));
+    const agora = S._pendentesLista.length;
+    if (!primeira && agora > antes) {
+      const ch = snap.docChanges().find(c => c.type === 'added');
+      const novo = ch ? ch.doc.data() : {};
+      toast('🔔 Nova solicitação de acesso' + (souDIPEO() && novo.setor ? ' (' + novo.setor + ')' : ''), 5000);
+    }
+    if (agora < S._pendentesFechadoEm) S._pendentesFechadoEm = agora;
+    primeira = false;
+    avisoPendentes_render();
+  }, err => { console.warn('aviso de pendentes:', err && err.code); });
+}
+function avisoPendentes_render() {
+  const el = document.getElementById('aviso-pendentes');
+  if (!el) return;
+  const n = S._pendentesLista.length;
+  const mostrar = n > 0 && n > S._pendentesFechadoEm;
+  el.classList.toggle('hidden', !mostrar);
+  if (!mostrar) return;
+  let txt = '<b>' + n + '</b> solicitaç' + (n === 1 ? 'ão' : 'ões') + ' de acesso pendente' + (n === 1 ? '' : 's');
+  if (souDIPEO()) {
+    const porSetor = {};
+    S._pendentesLista.forEach(u => { const k = u.setor || '?'; porSetor[k] = (porSetor[k] || 0) + 1; });
+    txt += ' — ' + Object.keys(porSetor).sort().map(k => escHtml(k) + ' ' + porSetor[k]).join(', ');
+  } else {
+    txt += ' no seu setor';
+  }
+  document.getElementById('aviso-pendentes-txt').innerHTML = txt;
+}
+function avisoPendentes_fechar() {
+  S._pendentesFechadoEm = S._pendentesLista.length;
+  avisoPendentes_render();
+}
+function avisoPendentes_ver() {
+  // DIPEO: se não há pendente no setor que está vendo, troca para o primeiro setor que tem
+  if (souDIPEO()) {
+    const setores = [...new Set(S._pendentesLista.map(u => u.setor).filter(Boolean))];
+    if (setores.length && !setores.includes(setorAtual())) {
+      const alvo = SETORES_APP.find(x => setores.includes(x)) || setores[0];
+      const sel = document.getElementById('dipeo-setor-select');
+      if (sel) sel.value = alvo;
+      dipeoTrocarSetor(alvo);
+    }
+  }
+  if (S.mode !== 'pc') aplicarModo('pc');
+  S._usuariosFiltroRole = 'pendente';
+  switchTab('usuarios', 'tabs-pc');
+  avisoPendentes_fechar();
+}
 
 function aplicarPermissoesUI() {
   const role = S.userDoc?.role || 'tecnico';

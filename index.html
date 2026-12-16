@@ -14455,8 +14455,9 @@ function exportarCSV() {
 // MACROMEDIÇÃO — Fase 1: cadastro de macros (Gestão de Ativos - DIPEO) e sistemas
 // ================================================================
 // Planejamento completo em claude/volumes-macromedicao-planejamento.md (documento do projeto).
-// Enquanto o Lourenço não liberar, a aba só aparece para a conta dele (EMAIL_DIPEO). Para
-// liberar para um setor: incluir 'macromedicao' em setores/{SETOR}.recursosHabilitados.
+// Enquanto a DIPEO não liberar (Usuários → Situação dos módulos), a aba só aparece para a DIPEO
+// e os testadores. Também dá para liberar para um setor só: incluir 'macromedicao' em
+// setores/{SETOR}.recursosHabilitados (só a DIPEO grava esse documento, desde 16/12/2026).
 // Coleções novas (precisam de regra própria no firestore.rules):
 //   macros/{SETOR}_{PontoID}       -> um documento por Ponto do Gestão de Ativos (macro)
 //   sistemasAbast/{SETOR}_{sNN}    -> sistemas de abastecimento + municípios atendidos
@@ -14473,7 +14474,7 @@ function macroVisivel() {
   return moduloPodeUsar('macromedicao') || temRecurso(RECURSO_MACRO);
 }
 function macro_podeImportar() {
-  return S.userDoc?.role === 'admin' || S.user?.email === EMAIL_DIPEO;
+  return S.userDoc?.role === 'admin' || souDIPEO();
 }
 // Admin edita tudo; supervisor com a chave "Editar Macromedição" nas cidades dele (permissões).
 function macro_podeEditarMacro(m) {
@@ -17829,7 +17830,7 @@ let mapSetor = null;
 // Setorização (2026-12-09): quem calibra (cadastro operacional) e quem só usa (simula fechamentos)
 // são coisas diferentes. Calibrar: só o DIPEO. Usar: DIPEO + testadores enquanto o módulo estiver
 // "em desenvolvimento" (Usuários → Situação dos módulos; lista inicial em MODULOS_TESTADORES_PADRAO).
-function setorPodeCalibrar() { return S.user?.email === EMAIL_DIPEO; }
+function setorPodeCalibrar() { return souDIPEO(); }
 function setorVisivel() { return moduloPodeUsar('setorizacao'); }
 function setor_emCalib() {
   const st = setor_st();

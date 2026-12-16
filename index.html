@@ -2282,7 +2282,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import {
   getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  doc, getDoc, getDocFromServer, setDoc, collection, onSnapshot,
+  doc, getDoc, getDocFromServer, setDoc, deleteDoc, collection, onSnapshot,
   serverTimestamp, query, orderBy, arrayUnion, where, getDocs, writeBatch, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import {
@@ -2344,7 +2344,7 @@ function setDocComSetor(ref, dados, opts) {
 window.FB = {
   auth, db, provider, storage,
   signInWithPopup, signOut, onAuthStateChanged,
-  doc, getDoc, getDocFromServer, setDoc: setDocComSetor, collection, onSnapshot, serverTimestamp, query, orderBy, arrayUnion,
+  doc, getDoc, getDocFromServer, setDoc: setDocComSetor, deleteDoc, collection, onSnapshot, serverTimestamp, query, orderBy, arrayUnion,
   where, getDocs, writeBatch, runTransaction,
   ref, uploadString, getDownloadURL, deleteObject,
   // Setor do usuário logado nesta sessão — definido em onAuthStateChanged, assim que o
@@ -3996,7 +3996,7 @@ function renderUsuariosPanel() {
   el.innerHTML = avisoPerm + '<div style="overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius-lg)"><table class="data-table"><thead><tr>' +
     th('nome', 'Nome') + th('email', 'E-mail') + th('role', 'Nível') + th('equipe', 'Equipe') +
     '<th style="padding:6px 8px">Permissões</th><th style="padding:6px 8px;text-align:center" title="Cor do trajeto nas campanhas de geofonamento">Cor</th>' +
-    th('cadastro', 'Cadastro') +
+    th('cadastro', 'Cadastro') + '<th style="padding:6px 8px"></th>' +
     '</tr></thead><tbody>' + filtrados.map(u => {
       const corAtual = u.corCampanha || corPadraoPorUid(u.uid);
       const ms = msDoCampo(u.criadoEm);
@@ -4022,9 +4022,40 @@ function renderUsuariosPanel() {
         '<td style="' + td + '">' + escopo + '</td>' +
         '<td style="' + td + ';text-align:center"><input type="color" value="' + corAtual + '" onchange="alterarCorCampanhaUsuario(\'' + u.uid + '\', this.value)" title="Cor da rota nas campanhas" style="width:22px;height:22px;padding:0;border:1px solid var(--border);border-radius:4px;cursor:pointer;vertical-align:middle"></td>' +
         '<td style="' + td + ';white-space:nowrap;color:var(--text2)">' + dataTxt + '</td>' +
+        '<td style="' + td + ';text-align:center">' + (podeExcluirUsuario(u)
+          ? '<button class="btn sm" onclick="excluirUsuario(\'' + u.uid + '\')" title="Excluir este cadastro (no próximo login a pessoa escolhe o setor de novo)" style="font-size:11px;padding:3px 7px;color:var(--red,#c0392b)"><i class="ti ti-trash"></i></button>'
+          : '') + '</td>' +
       '</tr>';
     }).join('') + '</tbody></table></div>' +
     (filtrados.length < lista.length ? '<p style="font-size:11px;color:var(--text3);margin-top:6px">Mostrando ' + filtrados.length + ' de ' + lista.length + ' usuários.</p>' : '');
+}
+
+// Excluir cadastro (16/12/2026): apaga só o documento usuarios/{uid}. A conta Google
+// continua existindo; no próximo login o app não acha o cadastro e mostra de novo a tela
+// "Qual é o seu setor?", criando um cadastro novo como pendente. Pontos, campanhas e
+// camadas que a pessoa criou NÃO são apagados (continuam com o uid em criadoPor).
+// As regras do Firestore já permitem: DIPEO qualquer um; admin, só do próprio setor.
+// Na tela: não aparece na própria linha (evita se trancar fora) nem nas contas DIPEO.
+function podeExcluirUsuario(u) {
+  if (!u || !u.uid || u.uid === S.user?.uid) return false;
+  if (EMAILS_DIPEO.includes(u.email)) return false;
+  return souDIPEO() || S.userDoc?.role === 'admin';
+}
+async function excluirUsuario(uid) {
+  const u = (S.usuarios || []).find(x => x.uid === uid);
+  if (!u || !podeExcluirUsuario(u)) return;
+  const quem = (u.nome || '(sem nome)') + ' — ' + (u.email || '');
+  if (!confirm('Excluir o cadastro de ' + quem + '?\n\nA pessoa perde o acesso agora. Se entrar de novo, aparece a tela de escolha do setor e o cadastro volta como pendente.\nOs pontos e campanhas que ela registrou continuam no app.')) return;
+  try {
+    const { db, doc, deleteDoc } = window.FB;
+    await deleteDoc(doc(db, 'usuarios', uid));
+    S.usuarios = (S.usuarios || []).filter(x => x.uid !== uid);
+    renderUsuariosPanel();
+    toast('Cadastro excluído');
+  } catch (e) {
+    console.error(e);
+    toast('Não foi possível excluir: ' + (e.code === 'permission-denied' ? 'sem permissão para este cadastro' : (e.message || e)));
+  }
 }
 
 async function alterarRoleUsuario(uid, role) {

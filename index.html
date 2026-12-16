@@ -300,6 +300,21 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
   </div>
 </div>
 
+<!-- SETOR DESEJADO (Fase 3, 16/12/2026 — primeiro login) -->
+<div id="setor-screen" class="hidden" style="position:fixed;inset:0;background:var(--bg2);z-index:1950;display:flex;align-items:center;justify-content:center;padding:20px">
+  <div class="login-card">
+    <div class="logo"><i class="ti ti-building-community"></i></div>
+    <h1>Qual é o seu setor?</h1>
+    <p>Escolha o setor ao qual você pertence. Um administrador desse setor confere e libera seu acesso em seguida.</p>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+      <button class="btn" style="width:100%;justify-content:center" data-setor="SEPES">SEPES</button>
+      <button class="btn" style="width:100%;justify-content:center" data-setor="SEPEN">SEPEN</button>
+      <button class="btn" style="width:100%;justify-content:center" data-setor="SEPEM">SEPEM</button>
+      <button class="btn" style="width:100%;justify-content:center" data-setor="SEPEO">SEPEO</button>
+    </div>
+  </div>
+</div>
+
 <div id="app">
 
 <!-- TOPBAR -->
@@ -320,6 +335,16 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
   <div style="font-size:13px;font-weight:600" id="user-menu-name">—</div>
   <div style="font-size:11px;color:var(--text2);margin-bottom:8px" id="user-menu-email">—</div>
   <span class="role-badge" id="user-menu-role">—</span>
+  <div id="dipeo-setor-switch" class="hidden" style="margin-top:8px">
+    <label style="font-size:11px;color:var(--text2);display:block;margin-bottom:3px">Setor (DIPEO)</label>
+    <select id="dipeo-setor-select" onchange="dipeoTrocarSetor(this.value)" style="width:100%;padding:5px;border-radius:6px;border:1px solid var(--border)">
+      <option value="SEPES">SEPES</option>
+      <option value="SEPEN">SEPEN</option>
+      <option value="SEPEM">SEPEM</option>
+      <option value="SEPEO">SEPEO</option>
+    </select>
+  </div>
+  <div id="dipeo-aviso-observador" class="hidden" style="margin-top:6px;font-size:11px;color:var(--amber-d);background:var(--amber-l);border-radius:6px;padding:4px 6px"></div>
   <hr class="section-divider">
   <button class="btn sm" style="width:100%;justify-content:center" onclick="fazerLogout()">
     <i class="ti ti-logout"></i> Sair da conta
@@ -2538,7 +2563,37 @@ let unsubLeaks = null, unsubCidades = null, unsubEquipes = null, unsubUsers = nu
 // direto) para já cair no padrão 'SEPES' antes do login terminar de carregar, ou para
 // contas antigas que ainda não passaram pela migração multi-setor (ver rodarMigracaoMultiSetor).
 function setorAtual() {
+  // Fase 3 (16/12/2026): a conta DIPEO pode trocar qual setor está vendo (seletor no
+  // menu do usuário), sem precisar de outra conta. Isso NUNCA muda o setor gravado no
+  // cadastro dela mesma (window.FB._setorAtual) — só o que está sendo exibido na tela.
+  // As regras do Firestore continuam travando qualquer escrita fora do setor real do
+  // cadastro: trocar a visualização não dá poder de editar em outro setor.
+  if (souDIPEO() && window.FB._setorVisualizado) return window.FB._setorVisualizado;
   return window.FB._setorAtual || 'SEPES';
+}
+// Troca o setor que a conta DIPEO está visualizando (Fase 3) e refaz toda a
+// sincronização (cidades, leaks, usuários, camadas, campanhas etc.) filtrada pelo
+// setor novo — só leitura muda; ver dipeoObservando().
+function dipeoTrocarSetor(novoSetor) {
+  if (!souDIPEO() || !SETORES_APP.includes(novoSetor)) return;
+  window.FB._setorVisualizado = novoSetor;
+  iniciarSincronizacaoFirestore();
+  iniciarSincronizacaoCamadas();
+  atualizarAvisoDipeoObservando();
+}
+// true quando a DIPEO está vendo um setor DIFERENTE do setor gravado no próprio
+// cadastro dela — é só nesse caso que qualquer tentativa de editar (registrar ponto,
+// cadastrar cidade etc.) seria recusada pelas regras do Firestore (ela continua podendo
+// promover alguém a admin e gerar relatório/baixar KML em qualquer setor).
+function dipeoObservando() {
+  return souDIPEO() && setorAtual() !== (S.userDoc?.setor || 'SEPES');
+}
+function atualizarAvisoDipeoObservando() {
+  const el = document.getElementById('dipeo-aviso-observador');
+  if (!el) return;
+  const observando = dipeoObservando();
+  el.classList.toggle('hidden', !observando);
+  if (observando) el.textContent = 'Observando ' + setorAtual() + ' — edições ficam bloqueadas aqui, exceto promover alguém a admin';
 }
 // Nome do documento meta/config deste setor — cada setor tem sua própria configuração
 // (WhatsApp, exibição, cores etc.), desde a Fase 1. Antes só existia 'meta/config' único.
@@ -2560,6 +2615,24 @@ function fazerLoginGoogle() {
       console.error(err);
       statusEl.textContent = 'Erro ao entrar: ' + (err.code||err.message);
     });
+}
+
+// Pergunta o setor desejado no primeiro login (Fase 3, 16/12/2026). Escolha livre —
+// o e-mail @casan não diferencia o setor (decidido com o Lourenço) — validada depois
+// por quem aprovar o cadastro (admin do setor escolhido, ou a DIPEO enquanto não
+// existir um ainda).
+function pedirSetorDesejado() {
+  document.getElementById('login-screen').classList.add('hidden');
+  const tela = document.getElementById('setor-screen');
+  tela.classList.remove('hidden');
+  return new Promise(resolve => {
+    tela.querySelectorAll('[data-setor]').forEach(btn => {
+      btn.onclick = () => {
+        tela.classList.add('hidden');
+        resolve(btn.dataset.setor);
+      };
+    });
+  });
 }
 
 function fazerLogout() {
@@ -2596,17 +2669,17 @@ window.addEventListener('firebase-ready', () => {
     const userRef = window.FB.doc(window.FB.db, 'usuarios', user.uid);
     let snap = await window.FB.getDoc(userRef);
     if (!snap.exists()) {
-      // Primeiro login: cria sempre como pendente — um admin do setor aprova depois.
-      // (30/11/2026, auditoria: saiu o "primeiro usuário do sistema vira admin", que lia
-      // meta/contadores; se esse documento sumisse, o próximo cadastro viraria admin. As
-      // regras do Firestore agora só aceitam o cadastro novo como 'pendente'.)
+      // Primeiro login (Fase 3, 16/12/2026): pergunta o setor desejado — escolha livre,
+      // validada depois por quem aprovar o cadastro — e cria sempre como pendente, um
+      // admin do setor aprova depois. (30/11/2026, auditoria: saiu o "primeiro usuário do
+      // sistema vira admin", que lia meta/contadores; se esse documento sumisse, o
+      // próximo cadastro viraria admin. As regras do Firestore agora só aceitam o
+      // cadastro novo como 'pendente'.)
+      const setorEscolhido = await pedirSetorDesejado();
       const novoDoc = {
         nome:user.displayName||'', email:user.email, foto:user.photoURL||'',
         role: 'pendente',
-        // Enquanto a Fase 3 (seletor de "Setor desejado" no formulário de solicitação
-        // de acesso) não existe, todo cadastro novo entra em SEPES — hoje é o único
-        // setor realmente em uso, então isso mantém o comportamento atual sem mudança.
-        setor: 'SEPES',
+        setor: setorEscolhido,
         cidade:'', equipe:'', criadoEm: window.FB.serverTimestamp()
       };
       await window.FB.setDoc(userRef, novoDoc);
@@ -2675,6 +2748,20 @@ function atualizarUserMenu() {
   const roleEl = document.getElementById('user-menu-role');
   roleEl.textContent = roleLabels[d.role] || d.role;
   roleEl.className = 'role-badge ' + (d.role||'tecnico');
+  // Seletor de setor da DIPEO (Fase 3, 16/12/2026) — só aparece pra quem está em
+  // EMAILS_DIPEO; começa no setor do próprio cadastro dela.
+  const switchEl = document.getElementById('dipeo-setor-switch');
+  if (switchEl) {
+    switchEl.classList.toggle('hidden', !souDIPEO());
+    if (souDIPEO()) {
+      const sel = document.getElementById('dipeo-setor-select');
+      if (sel && !sel.dataset.iniciado) {
+        sel.value = setorAtual();
+        sel.dataset.iniciado = '1';
+      }
+    }
+  }
+  atualizarAvisoDipeoObservando();
 }
 
 // ================================================================
@@ -2683,8 +2770,14 @@ function atualizarUserMenu() {
 // A migração foi executada em 18/09/2026 (meta/migracaoSetores.concluida). O cartão
 // temporário dela e as ferramentas de diagnóstico/correção do incidente foram removidos em
 // 09/12/2026 (auditoria, limpeza); ficaram no histórico do GitHub (antes do commit da limpeza).
-// EMAIL_DIPEO continua: identifica a conta DIPEO em várias telas.
-const EMAIL_DIPEO = 'lourencopz@gmail.com';
+// EMAILS_DIPEO (Fase 3, 16/12/2026): DIPEO deixa de ser um e-mail único — Lourenço e
+// Sheila assumem o papel juntos, adicionando membros nos setores novos até cada um ter
+// administrador próprio. Lista curta e fixa no código (igual era antes com 1 só); dá
+// pra crescer depois se precisar.
+const EMAILS_DIPEO = ['lourencopz@gmail.com', 'skusterko@casan.com.br'];
+// Códigos dos 4 setores isolados do app — usado no seletor da DIPEO e na tela de
+// "Setor desejado" do cadastro novo (Fase 3).
+const SETORES_APP = ['SEPES', 'SEPEN', 'SEPEM', 'SEPEO'];
 
 // ================================================================
 // SINCRONIZAÇÃO EM TEMPO REAL COM FIRESTORE
@@ -5378,7 +5471,7 @@ const MODULOS = [
 // Testadores enquanto meta/modulos não existir (Setorização em teste de uso em Içara, 09/12)
 const MODULOS_TESTADORES_PADRAO = { setorizacao: ['aaferreira@casan.com.br', 'fmcardoso@casan.com.br', 'ra110884@casan.com.br', 'pcosta@casan.com.br', 'lzanette@casan.com.br'] };
 
-function souDIPEO() { return S.user?.email === EMAIL_DIPEO; }
+function souDIPEO() { return EMAILS_DIPEO.includes(S.user?.email); }
 function moduloInfo(id) {
   const m = MODULOS.find(x => x.id === id);
   if (!m || m.fixo) return { situacao: 'liberado', testadores: [] };

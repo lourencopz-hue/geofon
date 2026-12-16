@@ -17,6 +17,9 @@ const PERFIS = {
   tecS2:    { uid: 'u_tecS2', email: 'tec2@casan.com.br', role: 'tecnico', setor: 'SEPES' },
   adminN:   { uid: 'u_adminN', email: 'adminN@casan.com.br', role: 'admin', setor: 'SEPEN' },
   pend:     { uid: 'u_pend', email: 'pend@gmail.com', role: 'pendente', setor: 'SEPES' },
+  // Fase 3 do multi-setor (16/12/2026): Sheila também é DIPEO; pendente de outro setor
+  sheila:   { uid: 'u_sheila', email: 'skusterko@casan.com.br', role: 'admin', setor: 'SEPES' },
+  pendN:    { uid: 'u_pendN', email: 'pendn@casan.com.br', role: 'pendente', setor: 'SEPEN' },
   // Etapa 3: supervisores com permissões gravadas
   supCIA:   { uid: 'u_supCIA', email: 'supcia@casan.com.br', role: 'supervisor', setor: 'SEPES',
               permissoes: { todoSetor: false, regionais: [], cidades: ['CIA'], chaves: { programaBase: true, dmc: false, macro: false, setorizacao: false } } },
@@ -64,6 +67,15 @@ async function semear() {
     await setDoc(doc(f, 'campanhas', 'prog1'), { setor: 'SEPES', programada: true, usuarioUid: null });
     await setDoc(doc(f, 'macros', 'm1'), { setor: 'SEPES', nome: 'ICR252' });
     await setDoc(doc(f, 'setorizacao', 's1'), { setor: 'SEPES' });
+    // Fase 3: um documento do SEPEN em cada coleção isolada por setor
+    await setDoc(doc(f, 'cidades', 'NVE'), { nome: 'Nova Veneza', setor: 'SEPEN', regional: 'X', dmcs: [] });
+    await setDoc(doc(f, 'equipes', 'eqN'), { nome: 'EQ1', setor: 'SEPEN' });
+    await setDoc(doc(f, 'leaks', 'NVE-1'), { id: 'NVE-1', setor: 'SEPEN', cidade: 'NVE', tipo: 'Ramal', criadoPor: 'u_adminN', editavelAte: 0 });
+    await setDoc(doc(f, 'camadas', 'camN'), { nome: 'dmc nve', tipo: 'dmc', cidade: 'NVE', setor: 'SEPEN', validada: false, criadoPor: 'u_adminN' });
+    await setDoc(doc(f, 'tiposVazamento', 'tN'), { nome: 'Ramal', setor: 'SEPEN' });
+    await setDoc(doc(f, 'servicos', 'svN'), { nome: 'Troca', setor: 'SEPEN' });
+    await setDoc(doc(f, 'geofones', 'gN'), { nome: 'G1', setor: 'SEPEN' });
+    await setDoc(doc(f, 'campanhas', 'campN'), { setor: 'SEPEN', cidade: 'NVE', usuarioUid: 'u_adminN', ativa: true });
   });
 }
 
@@ -75,7 +87,7 @@ async function caso(nome, deve, fn) {
 const S = true, N = false;
 
 await semear();
-const { dipeo, adminS, supS, tecS, tecS2, adminN, pend, supCIA, supNada, supAMSE, supDMC, supTodo } = PERFIS;
+const { dipeo, adminS, supS, tecS, tecS2, adminN, pend, supCIA, supNada, supAMSE, supDMC, supTodo, sheila, pendN } = PERFIS;
 
 // ---------- USUÁRIOS ----------
 // Primeiro login (como o app cria hoje)
@@ -83,7 +95,14 @@ const novoDoc = { nome: 'Novo', email: 'novo@gmail.com', foto: '', role: 'penden
 await caso('primeiro login: ler o próprio doc inexistente', S, () => getDoc(doc(estranho(), 'usuarios', 'u_novo')));
 await caso('primeiro login: ler meta/contadores (app antigo)', S, () => getDoc(doc(estranho(), 'meta', 'contadores')));
 await caso('primeiro login: criar como admin', N, () => setDoc(doc(estranho(), 'usuarios', 'u_novo'), { ...novoDoc, role: 'admin' }));
-await caso('primeiro login: criar em outro setor', N, () => setDoc(doc(estranho(), 'usuarios', 'u_novo'), { ...novoDoc, setor: 'SEPEN' }));
+// Fase 3: "Setor desejado" é escolha livre entre os 4 setores (antes só SEPES)
+const novoCtx = (uid, email) => env.authenticatedContext(uid, { email, email_verified: true }).firestore();
+await caso('F3 primeiro login: criar pendente no SEPEN', S, () => setDoc(doc(novoCtx('u_n1', 'n1@casan.com.br'), 'usuarios', 'u_n1'), { ...novoDoc, email: 'n1@casan.com.br', setor: 'SEPEN' }));
+await caso('F3 primeiro login: criar pendente no SEPEM', S, () => setDoc(doc(novoCtx('u_n2', 'n2@casan.com.br'), 'usuarios', 'u_n2'), { ...novoDoc, email: 'n2@casan.com.br', setor: 'SEPEM' }));
+await caso('F3 primeiro login: criar pendente no SEPEO', S, () => setDoc(doc(novoCtx('u_n3', 'n3@casan.com.br'), 'usuarios', 'u_n3'), { ...novoDoc, email: 'n3@casan.com.br', setor: 'SEPEO' }));
+await caso('F3 primeiro login: setor inválido (SEPEX)', N, () => setDoc(doc(estranho(), 'usuarios', 'u_novo'), { ...novoDoc, setor: 'SEPEX' }));
+await caso('F3 primeiro login: sem setor', N, () => setDoc(doc(estranho(), 'usuarios', 'u_novo'), { ...novoDoc, setor: null }));
+await caso('F3 primeiro login: no SEPEN mas já como admin', N, () => setDoc(doc(estranho(), 'usuarios', 'u_novo'), { ...novoDoc, setor: 'SEPEN', role: 'admin' }));
 await caso('primeiro login: criar com e-mail de outro', N, () => setDoc(doc(estranho(), 'usuarios', 'u_novo'), { ...novoDoc, email: 'lourencopz@gmail.com' }));
 await caso('primeiro login: criar doc de outra pessoa', N, () => setDoc(doc(estranho(), 'usuarios', 'u_outro'), novoDoc));
 await caso('primeiro login: criar como pendente (normal)', S, () => setDoc(doc(estranho(), 'usuarios', 'u_novo'), novoDoc));
@@ -242,6 +261,43 @@ await caso('E3 supCIA (sem chave DMC): gravar DMCs de CIA', N, () => setDoc(doc(
 await caso('E3 supAMSE (regional): gravar DMCs de BNO', S, () => setDoc(doc(db(supAMSE), 'cidades', 'BNO'), { dmcs: [{ nome: 'X' }] }, { merge: true }));
 await caso('E3 técnico: gravar DMCs de CIA', N, () => setDoc(doc(db(tecS), 'cidades', 'CIA'), { dmcs: [] }, { merge: true }));
 await caso('E3 admin: editar cidade', S, () => setDoc(doc(db(adminS), 'cidades', 'BNO'), { nome: 'Braço do Norte!' }, { merge: true }));
+
+// ---------- FASE 3 DO MULTI-SETOR: DIPEO observa outros setores (só leitura) ----------
+await semear();
+const SEPEN_DOCS = [['cidades', 'NVE'], ['equipes', 'eqN'], ['leaks', 'NVE-1'], ['camadas', 'camN'], ['tiposVazamento', 'tN'], ['servicos', 'svN'], ['geofones', 'gN'], ['campanhas', 'campN']];
+for (const [quem, p] of [['Lourenço', dipeo], ['Sheila', sheila]]) {
+  for (const [col, id] of SEPEN_DOCS) await caso(`F3 DIPEO ${quem}: ler ${col} do SEPEN`, S, () => getDoc(doc(db(p), col, id)));
+  await caso(`F3 DIPEO ${quem}: listar pontos do SEPEN`, S, () => getDocs(query(collection(db(p), 'leaks'), where('setor', '==', 'SEPEN'))));
+  await caso(`F3 DIPEO ${quem}: listar cidades do SEPEN`, S, () => getDocs(query(collection(db(p), 'cidades'), where('setor', '==', 'SEPEN'))));
+  await caso(`F3 DIPEO ${quem}: listar usuários do SEPEN`, S, () => getDocs(query(collection(db(p), 'usuarios'), where('setor', '==', 'SEPEN'))));
+  await caso(`F3 DIPEO ${quem}: ler ID livre (ponto inexistente)`, S, () => getDoc(doc(db(p), 'leaks', 'NVE-EQ1-VAZ999')));
+}
+// Só observa: escrita fora do próprio setor continua bloqueada
+await caso('F3 DIPEO Lourenço: editar cidade do SEPEN', N, () => setDoc(doc(db(dipeo), 'cidades', 'NVE'), { nome: 'Outra' }, { merge: true }));
+await caso('F3 DIPEO Sheila: editar cidade do SEPEN', N, () => setDoc(doc(db(sheila), 'cidades', 'NVE'), { nome: 'Outra' }, { merge: true }));
+await caso('F3 DIPEO Lourenço: criar ponto no SEPEN', N, () => setDoc(doc(db(dipeo), 'leaks', 'NVE-2'), { id: 'NVE-2', setor: 'SEPEN', cidade: 'NVE', tipo: 'Ramal', criadoPor: dipeo.uid, editavelAte: 0 }));
+await caso('F3 DIPEO Sheila: criar ponto no SEPEN', N, () => setDoc(doc(db(sheila), 'leaks', 'NVE-3'), { id: 'NVE-3', setor: 'SEPEN', cidade: 'NVE', tipo: 'Ramal', criadoPor: sheila.uid, editavelAte: 0 }));
+await caso('F3 DIPEO Lourenço: editar ponto do SEPEN', N, () => setDoc(doc(db(dipeo), 'leaks', 'NVE-1'), { obs: 'mudou' }, { merge: true }));
+await caso('F3 DIPEO Lourenço: apagar ponto do SEPEN', N, () => deleteDoc(doc(db(dipeo), 'leaks', 'NVE-1')));
+await caso('F3 DIPEO Sheila: validar camada do SEPEN', N, () => setDoc(doc(db(sheila), 'camadas', 'camN'), { validada: true }, { merge: true }));
+await caso('F3 DIPEO Lourenço: encerrar campanha do SEPEN', N, () => setDoc(doc(db(dipeo), 'campanhas', 'campN'), { ativa: false }, { merge: true }));
+await caso('F3 DIPEO Lourenço: criar equipe no SEPEN', N, () => setDoc(doc(db(dipeo), 'equipes', 'eqN2'), { nome: 'EQ2', setor: 'SEPEN' }));
+// Bootstrap do setor novo: DIPEO promove o primeiro cadastro a admin
+await caso('F3 DIPEO Sheila: ler pendente do SEPEN', S, () => getDoc(doc(db(sheila), 'usuarios', pendN.uid)));
+await caso('F3 DIPEO Sheila: promover pendente do SEPEN a admin', S, () => setDoc(doc(db(sheila), 'usuarios', pendN.uid), { role: 'admin' }, { merge: true }));
+await caso('F3 novo admin SEPEN: ler cidade do SEPEN', S, () => getDoc(doc(db(pendN), 'cidades', 'NVE')));
+await caso('F3 novo admin SEPEN: ler cidade do SEPES', N, () => getDoc(doc(db(pendN), 'cidades', 'CIA')));
+// Dentro do próprio setor a DIPEO continua admin normal
+await caso('F3 DIPEO Sheila: editar cidade do SEPES (próprio setor)', S, () => setDoc(doc(db(sheila), 'cidades', 'CIA'), { nome: 'Criciúma (S)' }, { merge: true }));
+await caso('F3 DIPEO Sheila: gravar situação dos módulos', S, () => setDoc(doc(db(sheila), 'meta', 'modulos'), { macromedicao: { situacao: 'dev', testadores: [] } }));
+// Ninguém mais ganhou leitura entre setores
+await caso('F3 admin SEPES: ler cidade do SEPEN', N, () => getDoc(doc(db(adminS), 'cidades', 'NVE')));
+await caso('F3 técnico SEPES: ler ponto do SEPEN', N, () => getDoc(doc(db(tecS), 'leaks', 'NVE-1')));
+await caso('F3 supervisor SEPES: ler campanha do SEPEN', N, () => getDoc(doc(db(supS), 'campanhas', 'campN')));
+await caso('F3 admin SEPEN: ler ponto do SEPES', N, () => getDoc(doc(db(adminN), 'leaks', 'CIA-X')));
+await caso('F3 admin SEPEN: ler cidade do SEPEN (próprio)', S, () => getDoc(doc(db(adminN), 'cidades', 'NVE')));
+await caso('F3 e-mail Sheila NÃO verificado: ler cidade do SEPEN', N, () => getDoc(doc(env.authenticatedContext('u_sheila', { email: 'skusterko@casan.com.br', email_verified: false }).firestore(), 'cidades', 'NVE')));
+await caso('F3 outra conta @casan: ler cidade do SEPEN', N, () => getDoc(doc(db(supTodo), 'cidades', 'NVE')));
 
 console.log(`\n${ok} casos OK, ${falhas.length} falharam`);
 falhas.forEach(f => console.log('  ✗ ' + f));

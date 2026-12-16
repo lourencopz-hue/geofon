@@ -31,9 +31,11 @@ service cloud.firestore {
     // DIPEO (Lourenço): identificada pelo e-mail da conta Google, igual ao app
     // (EMAIL_DIPEO). Só ela muda o setor de um usuário e mexe nos documentos de meta
     // que não são do dia a dia (migração, contadores).
+    // Fase 3 do multi-setor (16/12/2026): DIPEO vira uma pequena lista de e-mails em vez
+    // de um só fixo — Lourenço e Sheila assumem o papel juntos (igual ao app, EMAILS_DIPEO).
     function souDipeo() {
       return estouLogado()
-        && request.auth.token.email == 'lourencopz@gmail.com'
+        && request.auth.token.email in ['lourencopz@gmail.com', 'skusterko@casan.com.br']
         && request.auth.token.email_verified == true;
     }
     // Na edição, o documento não pode trocar de setor (o app nunca faz isso).
@@ -86,9 +88,11 @@ service cloud.firestore {
     // - DIPEO edita qualquer usuário, inclusive o setor.
     match /usuarios/{userId} {
       allow read: if estouLogado() && (request.auth.uid == userId || souDipeo() || (souAdmin() && resource.data.setor == meuSetor()));
+      // Fase 3 (16/12/2026): "Setor desejado" é escolha livre entre os 4 setores do app
+      // (o e-mail @casan não diferencia o setor), validada depois por quem aprovar.
       allow create: if estouLogado() && request.auth.uid == userId
         && request.resource.data.role == 'pendente'
-        && request.resource.data.setor == 'SEPES'
+        && request.resource.data.setor in ['SEPES', 'SEPEN', 'SEPEM', 'SEPEO']
         && request.resource.data.email == request.auth.token.email;
       allow update: if souDipeo()
         || (souAdmin() && resource.data.setor == meuSetor() && mantemSetor()
@@ -101,7 +105,7 @@ service cloud.firestore {
     // CIDADES: qualquer usuário aprovado lê, só do PRÓPRIO SETOR; só admin cria/edita,
     // também restrito ao próprio setor (Fase 2).
     match /cidades/{cidadeId} {
-      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow read: if naoSouPendente() && (resource.data.setor == meuSetor() || souDipeo());
       allow create: if souAdmin() && request.resource.data.setor == meuSetor();
       allow update, delete: if souAdmin() && resource.data.setor == meuSetor();
       // Etapa 3 das permissões (09/12): supervisor com a chave DMC nesta cidade grava SÓ a
@@ -114,7 +118,7 @@ service cloud.firestore {
 
     // EQUIPES: mesma regra de isolamento por setor que cidades.
     match /equipes/{equipeId} {
-      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow read: if naoSouPendente() && (resource.data.setor == meuSetor() || souDipeo());
       allow create: if souAdmin() && request.resource.data.setor == meuSetor();
       allow update, delete: if souAdmin() && resource.data.setor == meuSetor();
     }
@@ -139,7 +143,7 @@ service cloud.firestore {
       // número do próximo ponto). Sem isso, toda leitura de ID livre dava permissão negada
       // e nenhum ponto novo era gravado (corrigido em 30/11/2026). Não revela nada de
       // outro setor: só que aquele ID está livre.
-      allow read: if naoSouPendente() && (resource == null || resource.data.setor == meuSetor());
+      allow read: if naoSouPendente() && (resource == null || resource.data.setor == meuSetor() || souDipeo());
       allow create: if naoSouPendente() && request.resource.data.setor == meuSetor();
       // Etapa 3 das permissões (09/12): "admin/supervisor sempre" virou "chave Editar programa
       // base na cidade do ponto" (e na cidade nova, se o ponto mudar de cidade). Renomear/juntar
@@ -173,7 +177,7 @@ service cloud.firestore {
     // sempre; o técnico que criou pode remover SOMENTE enquanto a camada ainda não foi
     // validada.
     match /camadas/{camadaId} {
-      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow read: if naoSouPendente() && (resource.data.setor == meuSetor() || souDipeo());
       // Etapa 3 das permissões (09/12): entrar já validada, validar, remover e renomear exigem
       // a chave na cidade da camada (programa base; camada de DMC também com a chave DMC).
       // Quem enviou ainda mexe na própria camada pendente, mas não se auto-valida. bbox
@@ -191,12 +195,12 @@ service cloud.firestore {
     // TIPOS DE VAZAMENTO e CÓDIGOS DE SERVIÇO: qualquer aprovado lê, só do próprio
     // setor; só admin edita, também restrito ao próprio setor (Fase 2).
     match /tiposVazamento/{tipoId} {
-      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow read: if naoSouPendente() && (resource.data.setor == meuSetor() || souDipeo());
       allow create: if souAdmin() && request.resource.data.setor == meuSetor();
       allow update, delete: if souAdmin() && resource.data.setor == meuSetor();
     }
     match /servicos/{servicoId} {
-      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow read: if naoSouPendente() && (resource.data.setor == meuSetor() || souDipeo());
       allow create: if souAdmin() && request.resource.data.setor == meuSetor();
       allow update, delete: if souAdmin() && resource.data.setor == meuSetor();
     }
@@ -205,7 +209,7 @@ service cloud.firestore {
     // próprio setor; só admin cadastra/edita/remove, também restrito ao próprio setor
     // (Fase 2).
     match /geofones/{geofoneId} {
-      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow read: if naoSouPendente() && (resource.data.setor == meuSetor() || souDipeo());
       allow create: if souAdmin() && request.resource.data.setor == meuSetor();
       allow update, delete: if souAdmin() && resource.data.setor == meuSetor();
     }
@@ -249,7 +253,7 @@ service cloud.firestore {
     // iniciar uma campanha programada por outra pessoa (o admin que a criou) — sempre
     // dentro do mesmo setor.
     match /campanhas/{campanhaId} {
-      allow read: if naoSouPendente() && resource.data.setor == meuSetor();
+      allow read: if naoSouPendente() && (resource.data.setor == meuSetor() || souDipeo());
       // Etapa 3 das permissões (09/12): programar campanha, e mexer em campanha de outra
       // pessoa (encerrar, concluir, remover programada), exigem a chave Editar programa base
       // na cidade da campanha. Sem a chave, numa programada só dá para aderir (status

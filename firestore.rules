@@ -240,7 +240,9 @@ service cloud.firestore {
     // camadas, tiposVazamento, servicos, geofones, campanhas): Fase 2, implementado acima.
     match /setores/{setorId} {
       allow read: if naoSouPendente();
-      allow write: if souAdmin();
+      // 16/12/2026: só a DIPEO libera recurso para um setor (antes qualquer admin podia,
+      // e liberaria a Macromedição no próprio setor sem passar pela DIPEO).
+      allow write: if souDipeo();
     }
 
     // CAMPANHAS DE GEOFONAMENTO: qualquer aprovado lê, só do PRÓPRIO SETOR (Fase 2) —

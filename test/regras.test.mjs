@@ -299,6 +299,14 @@ await caso('F3 admin SEPEN: ler cidade do SEPEN (próprio)', S, () => getDoc(doc
 await caso('F3 e-mail Sheila NÃO verificado: ler cidade do SEPEN', N, () => getDoc(doc(env.authenticatedContext('u_sheila', { email: 'skusterko@casan.com.br', email_verified: false }).firestore(), 'cidades', 'NVE')));
 await caso('F3 outra conta @casan: ler cidade do SEPEN', N, () => getDoc(doc(db(supTodo), 'cidades', 'NVE')));
 
+// ---------- SETORES (recursos liberados por setor) — 16/12/2026: só a DIPEO grava ----------
+await caso('setores: técnico ler o próprio setor', S, () => getDoc(doc(db(tecS), 'setores', 'SEPES')));
+await caso('setores: admin SEPES liberar recurso no próprio setor', N, () => setDoc(doc(db(adminS), 'setores', 'SEPES'), { recursosHabilitados: ['macromedicao'] }));
+await caso('setores: admin SEPEN liberar recurso no próprio setor', N, () => setDoc(doc(db(adminN), 'setores', 'SEPEN'), { recursosHabilitados: ['macromedicao'] }));
+await caso('setores: DIPEO Lourenço liberar recurso', S, () => setDoc(doc(db(dipeo), 'setores', 'SEPEN'), { recursosHabilitados: ['macromedicao'] }));
+await caso('setores: DIPEO Sheila tirar recurso', S, () => setDoc(doc(db(sheila), 'setores', 'SEPEN'), { recursosHabilitados: [] }));
+await caso('setores: admin SEPEN apagar o documento', N, () => deleteDoc(doc(db(adminN), 'setores', 'SEPEN')));
+
 console.log(`\n${ok} casos OK, ${falhas.length} falharam`);
 falhas.forEach(f => console.log('  ✗ ' + f));
 await env.cleanup();

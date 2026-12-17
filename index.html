@@ -167,6 +167,22 @@ html,body{height:100%;overflow:hidden;background:var(--bg2)}
 .wa-btn{display:flex;align-items:center;justify-content:center;gap:8px;padding:11px 16px;background:#25D366;color:#fff;border-radius:var(--radius-lg);font-size:13px;font-weight:600;cursor:pointer;border:none;width:100%;transition:background .15s}
 .wa-btn:hover{background:#1ebe5d}
 
+/* CAMPANHAS (desktop, 2026-12-17) */
+.camp-tabs{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+.camp-filtros{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+.camp-filtros select,.camp-filtros input{padding:6px 9px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)}
+.camp-ind{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-bottom:12px}
+.camp-ind .stat-card{padding:9px 8px}
+.camp-ind .stat-card .num{font-size:19px}
+.camp-card{margin-bottom:8px}
+.camp-card .camp-met{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:6px;margin:8px 0 2px}
+.camp-card .camp-met div{background:var(--bg2);border-radius:var(--radius);padding:5px 7px;font-size:10.5px;color:var(--text2);line-height:1.3}
+.camp-card .camp-met b{display:block;font-size:13.5px;color:var(--text)}
+.camp-card .camp-sub{font-size:11px;color:var(--text2);margin-top:3px;line-height:1.45}
+.badge.red{background:var(--red-l);color:var(--red)}
+.badge.teal{background:var(--teal-l);color:var(--teal)}
+.badge.amber{background:var(--amber-l);color:var(--amber)}
+
 /* STATS */
 .stats-row{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:12px 14px}
 .stat-card{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);padding:12px;text-align:center}
@@ -455,6 +471,10 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
           <input type="text" id="prog-nome-livre" placeholder="Ex: Bairro Centenário - Setor 2">
         </div>
         <div class="field">
+          <label>Data prevista <span style="color:var(--text3);font-weight:400">(quando a equipe deve ir — mostra atraso)</span></label>
+          <input type="date" id="prog-data">
+        </div>
+        <div class="field">
           <label>Equipes designadas <span style="color:var(--text3);font-weight:400">(referência — qualquer equipe pode iniciar)</span></label>
           <div id="prog-equipes-checkboxes" style="display:flex;flex-direction:column;gap:6px;max-height:140px;overflow-y:auto;padding:8px;border:1px solid var(--border);border-radius:var(--radius)"></div>
         </div>
@@ -465,7 +485,22 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
       </div>
     </div>
     <div style="flex:1;overflow-y:auto;padding:14px">
-      <div class="section-title">Campanhas programadas</div>
+      <div class="camp-filtros">
+        <select id="camp-f-cidade" onchange="renderCampanhasProgramadasDesktop()" title="Cidade"><option value="">Todas as cidades</option></select>
+        <select id="camp-f-periodo" onchange="renderCampanhasProgramadasDesktop()" title="Período (indicadores e executadas)">
+          <option value="30">Últimos 30 dias</option>
+          <option value="90">Últimos 90 dias</option>
+          <option value="ano" selected>Este ano</option>
+          <option value="tudo">Tudo</option>
+        </select>
+        <input type="text" id="camp-f-busca" placeholder="Buscar nome, DMC, técnico..." oninput="renderCampanhasProgramadasDesktop()" style="flex:1;min-width:140px">
+      </div>
+      <div id="camp-indicadores" class="camp-ind"></div>
+      <div class="camp-tabs">
+        <button class="toggle-btn active" id="camp-tab-programadas" onclick="trocarAbaCampanhas('programadas')">Programadas</button>
+        <button class="toggle-btn" id="camp-tab-andamento" onclick="trocarAbaCampanhas('andamento')">Em andamento</button>
+        <button class="toggle-btn" id="camp-tab-executadas" onclick="trocarAbaCampanhas('executadas')">Executadas</button>
+      </div>
       <div id="campanhas-programadas-list"></div>
       <div class="section-title" style="margin-top:16px">Trajetos no mapa</div>
       <div class="card" style="background:var(--blue-l);margin-bottom:10px">
@@ -3195,16 +3230,21 @@ function iniciarSincronizacaoFirestore() {
   unsubCampanhas = onSnapshot(porSetor('campanhas'), snap => {
     const janelaMs = Date.now() - 60*24*60*60*1000;
     const todasAtivas = {};
+    // Histórico completo (sem a janela de 60 dias) — usado só pelo painel de Campanhas
+    // do desktop (abas Executadas e indicadores do ano). O mapa continua com a janela.
+    const todasHist = {};
     snap.docs.forEach(docSnap => {
       if (!ID_DOC_OK.test(docSnap.id)) { console.warn('Campanha ignorada (código fora do padrão):', docSnap.id); return; }
       const dados = docSnap.data();
       if (dados.removida) return;
+      todasHist[docSnap.id] = dados;
       const finalizadoMs = dados.finalizadoEm?.toMillis ? dados.finalizadoEm.toMillis() : null;
       const foraDaJanela = !dados.ativa && finalizadoMs && finalizadoMs < janelaMs;
       if (foraDaJanela) return;
       todasAtivas[docSnap.id] = dados;
     });
     S.campanhasAtivas = todasAtivas;
+    S.campanhasTodas = todasHist;
     // Se a página foi recarregada com uma campanha própria ainda marcada como ativa
     // no banco (ex.: o usuário atualizou o app sem finalizar), restaura o controle local
     // e os intervalos de salvamento — sem isso, o trajeto pararia de ser gravado mesmo
@@ -3240,6 +3280,9 @@ function restaurarCampanhaPropria(id, dados) {
     programadaId: dados.programadaOrigemId||null,
     pausada: dados.pausada || false,
     pausadoAcumuladoMs: dados.pausadoAcumuladoMs || 0,
+    // O app ficou fechado: o próximo ponto pode estar longe do último — começa um
+    // trecho novo (o salto não conta km nem aparece como linha).
+    quebras: (function(){ const q = (dados.quebrasPausa||[]).slice(); const n = pontosDoCampo(dados).length; if (n && !q.includes(n)) q.push(n); return q; })(),
     // Se estava pausada antes de recarregar, reabre a contagem da pausa atual a partir de agora
     // (uma pequena imprecisão é aceitável aqui — a alternativa exigiria guardar o timestamp exato
     // do início da pausa no servidor, o que tornaria a lógica desproporcionalmente mais complexa)
@@ -4591,8 +4634,11 @@ function renderCampanhasProgramadasCelular() {
     el.innerHTML = '<p style="font-size:11.5px;color:var(--text2);text-align:center;padding:12px">Nenhuma campanha programada pelo gestor.</p>';
     return;
   }
+  const hojeCel = hojeISO();
+  programadas.sort((a,b) => ((a[1].dataPrevista||'9999') < (b[1].dataPrevista||'9999')) ? -1 : ((a[1].dataPrevista||'9999') > (b[1].dataPrevista||'9999')) ? 1 : 0);
   el.innerHTML = programadas.map(([id, c]) => {
-    const equipesTxt = (c.equipesDesignadas||[]).length ? c.equipesDesignadas.join(', ') : 'Qualquer equipe';
+    const equipesTxt = ((c.equipesDesignadas||[]).length ? c.equipesDesignadas.map(eid => escHtml(S.equipes.find(e=>e.id===eid)?.codigo || eid)).join(', ') : 'Qualquer equipe')
+      + (c.dataPrevista ? ' · ' + (c.dataPrevista < hojeCel ? '<span style="color:var(--red)">prevista ' + dataBR(c.dataPrevista) + '</span>' : (c.dataPrevista === hojeCel ? '<b>hoje</b>' : 'prevista ' + dataBR(c.dataPrevista))) : '');
     const jaParticipo = (c.participantes||[]).some(p => p.uid === S.user?.uid);
     const qtdParticipantes = (c.participantes||[]).length;
     const infoParticipantes = qtdParticipantes
@@ -4748,6 +4794,7 @@ async function salvarCheckpointCampanha() {
   try {
     await window.FB.setDoc(window.FB.doc(window.FB.db, 'campanhas', S.campanhaAtual.id), {
       pontosStr: JSON.stringify(S.campanhaAtual.pontos),
+      quebrasPausa: S.campanhaAtual.quebras || [],
       atualizadoEm: window.FB.serverTimestamp()
     }, { merge:true });
   } catch(e) { console.warn('Erro ao salvar checkpoint da campanha:', e); }
@@ -4764,7 +4811,7 @@ function atualizarRelogioCampanha() {
   const ss = String(Math.max(0,seg)%60).padStart(2,'0');
   const elTempo = document.getElementById('campanha-tempo-atual');
   if (elTempo) elTempo.textContent = mm + ':' + ss;
-  const dist = distanciaTotalPercurso(S.campanhaAtual.pontos);
+  const dist = distanciaEfetivaPercurso(S.campanhaAtual.pontos, S.campanhaAtual.quebras);
   const elDist = document.getElementById('campanha-distancia-atual');
   if (elDist) elDist.textContent = (dist < 1000 ? Math.round(dist) + ' m' : (dist/1000).toFixed(2) + ' km') + ' percorridos';
 }
@@ -4793,6 +4840,11 @@ async function alternarPausaCampanha() {
     const duracaoPausaMs = Date.now() - S.campanhaAtual.pausaIniciadaEmMs;
     S.campanhaAtual.pausadoAcumuladoMs = (S.campanhaAtual.pausadoAcumuladoMs || 0) + duracaoPausaMs;
     S.campanhaAtual.pausada = false;
+    // Trecho novo a partir do próximo ponto: o caminho feito durante a pausa
+    // (almoço, deslocamento) não conta km (decisão de 17/12/2026).
+    const nPts = S.campanhaAtual.pontos.length;
+    S.campanhaAtual.quebras = S.campanhaAtual.quebras || [];
+    if (nPts && !S.campanhaAtual.quebras.includes(nPts)) S.campanhaAtual.quebras.push(nPts);
     btn.innerHTML = '<i class="ti ti-player-pause"></i> Pausar campanha';
     statusEl.textContent = 'Em andamento';
     cardEl.style.background = 'var(--purple-l)';
@@ -4802,7 +4854,8 @@ async function alternarPausaCampanha() {
 
   await window.FB.setDoc(window.FB.doc(window.FB.db, 'campanhas', S.campanhaAtual.id), {
     pausada: S.campanhaAtual.pausada,
-    pausadoAcumuladoMs: S.campanhaAtual.pausadoAcumuladoMs || 0
+    pausadoAcumuladoMs: S.campanhaAtual.pausadoAcumuladoMs || 0,
+    quebrasPausa: S.campanhaAtual.quebras || []
   }, { merge:true });
   toast(S.campanhaAtual.pausada ? '⏸ Campanha pausada' : '▶ Campanha retomada');
 }
@@ -4820,7 +4873,7 @@ async function finalizarCampanha() {
   // Calcula e grava a distância final e a duração efetiva (descontando pausas) —
   // dados usados depois nos relatórios de campanha, sem precisar reprocessar o
   // trajeto inteiro a cada vez que um relatório for gerado.
-  const distanciaFinalM = distanciaTotalPercurso(S.campanhaAtual.pontos);
+  const distanciaFinalM = distanciaEfetivaPercurso(S.campanhaAtual.pontos, S.campanhaAtual.quebras);
   const pausadoTotalMs = S.campanhaAtual.pausadoAcumuladoMs || 0;
   const duracaoEfetivaMs = Math.max(0, Date.now() - S.campanhaAtual.inicioMs - pausadoTotalMs);
 
@@ -4870,6 +4923,34 @@ function distanciaTotalPercurso(pontos) {
   let total = 0;
   for (let i=1; i<pontos.length; i++) total += distanciaMetros(pontos[i-1][0],pontos[i-1][1],pontos[i][0],pontos[i][1]);
   return total;
+}
+// Distância sem os saltos de pausa: o segmento que CHEGA num índice de "quebras"
+// (primeiro ponto depois de retomar / reabrir o app) não conta.
+function distanciaEfetivaPercurso(pontos, quebras) {
+  if (!pontos || pontos.length < 2) return 0;
+  const q = new Set(quebras || []);
+  let total = 0;
+  for (let i=1; i<pontos.length; i++) {
+    if (q.has(i)) continue;
+    total += distanciaMetros(pontos[i-1][0],pontos[i-1][1],pontos[i][0],pontos[i][1]);
+  }
+  return total;
+}
+// Trajeto separado em trechos (para desenhar sem a linha reta do salto da pausa)
+function trechosDoCampo(dados) {
+  const pontos = pontosDoCampo(dados);
+  const q = (dados.quebrasPausa || []).filter(i => i > 0 && i < pontos.length).sort((a,b)=>a-b);
+  if (!q.length) return pontos;
+  const trechos = []; let ini = 0;
+  q.forEach(i => { if (i - ini >= 1) trechos.push(pontos.slice(ini, i)); ini = i; });
+  trechos.push(pontos.slice(ini));
+  return trechos.filter(t => t.length >= 1);
+}
+// km de uma execução de campanha (gravado ao finalizar; senão calcula do trajeto)
+function distanciaCampanhaM(c) {
+  if (!c) return 0;
+  if (!c.ativa && typeof c.distanciaFinalM === 'number') return c.distanciaFinalM;
+  return distanciaEfetivaPercurso(pontosDoCampo(c), c.quebrasPausa);
 }
 
 // Lê o trajeto de um documento de campanha vindo do Firestore — sempre em formato
@@ -4981,14 +5062,14 @@ function redesenharCampanhasNoMapa() {
       const statusTxt = dados.pausada ? ' · pausada' : (dados.ativa ? ' · em andamento' : ' · finalizada');
       if (S.campanhasPolylines[id][chave]) {
         if (!mapa.hasLayer(S.campanhasPolylines[id][chave])) S.campanhasPolylines[id][chave].addTo(mapa);
-        S.campanhasPolylines[id][chave].setLatLngs(pontos);
+        S.campanhasPolylines[id][chave].setLatLngs(trechosDoCampo(dados));
         S.campanhasPolylines[id][chave].setStyle(estilo);
         S.campanhasPolylines[id][chave].setPopupContent('<b>' + escHtml(dados.nome) + '</b><br><small>' + escHtml(dados.usuarioNome||'') + statusTxt + '</small>');
       } else {
         // Pane própria, acima de DMC e Rede (ver criarPanesDeCamadas) — sem isso, o
         // trajeto de campanha ficaria por baixo dos polígonos de DMC/rede (que agora têm
         // prioridade de camada fixa), dificultando ver/clicar nele por cima dessas áreas.
-        const linha = L.polyline(pontos, { ...estilo, pane: 'paneCampanhas' }).addTo(mapa);
+        const linha = L.polyline(trechosDoCampo(dados), { ...estilo, pane: 'paneCampanhas' }).addTo(mapa);
         linha.bindPopup('<b>' + escHtml(dados.nome) + '</b><br><small>' + escHtml(dados.usuarioNome||'') + statusTxt + '</small>');
         S.campanhasPolylines[id][chave] = linha;
       }
@@ -5124,7 +5205,7 @@ function renderCampanhasColegas() {
   }
   el.innerHTML = ativas.map(([id, c]) => {
     const cor = c.cor || corPadraoPorUid(c.usuarioUid);
-    const dist = distanciaTotalPercurso(pontosDoCampo(c));
+    const dist = distanciaCampanhaM(c);
     const distTxt = dist < 1000 ? Math.round(dist)+'m' : (dist/1000).toFixed(1)+'km';
     const ehMinha = c.usuarioUid === S.user?.uid;
     // Admin/supervisor podem encerrar campanhas de outros que ficaram esquecidas
@@ -5203,6 +5284,7 @@ async function programarCampanha() {
   const dmc = document.getElementById('prog-dmc').value;
   const nomeLivre = document.getElementById('prog-nome-livre').value.trim();
   const equipesDesignadas = [...document.querySelectorAll('.prog-equipe-cb:checked')].map(cb => cb.value);
+  const dataPrevista = (document.getElementById('prog-data')?.value || '').trim(); // 'AAAA-MM-DD' ou ''
   if (!podeProgramaBaseNoItem(cid)) {
     toast(cid ? '🔒 Você não tem permissão para programar campanha nesta cidade' : 'Selecione a cidade da campanha');
     return;
@@ -5223,54 +5305,288 @@ async function programarCampanha() {
   await window.FB.setDoc(window.FB.doc(window.FB.db, 'campanhas', id), {
     id, nome, dmc, cidade: cid,
     programada: true, status: 'pendente',
-    equipesDesignadas,
+    equipesDesignadas, dataPrevista,
     criadoPor: S.user?.uid || '', criadoPorNome: S.user?.nome || S.user?.email || '',
     criadoEm: window.FB.serverTimestamp(),
     pontosStr: JSON.stringify([]), ativa: false
   });
   toast('✓ Campanha "' + nome + '" programada!');
   document.getElementById('prog-nome-livre').value = '';
+  const elData = document.getElementById('prog-data'); if (elData) elData.value = '';
   document.querySelectorAll('.prog-equipe-cb').forEach(cb => cb.checked = false);
+  trocarAbaCampanhas('programadas');
 }
 
 const STATUS_CAMPANHA_LABELS = { pendente: 'Pendente', em_andamento: 'Em andamento', concluida: 'Concluída' };
 const STATUS_CAMPANHA_CORES = { pendente: 'gray', em_andamento: 'amber', concluida: 'teal' };
 
-// Lista as campanhas programadas no painel do desktop, com status visível —
-// admin acompanha sem precisar abrir o mapa.
+// ================================================================
+// PAINEL DE CAMPANHAS (desktop) — etapa 1 (2026-12-17)
+// Três abas: Programadas (pendentes), Em andamento (programadas com gente + execuções
+// livres rodando) e Executadas (programadas concluídas + execuções livres encerradas).
+// Cada "item" junta as execuções (trajetos) que pertencem a ele.
+// ================================================================
+S.abaCampanhas = S.abaCampanhas || 'programadas';
+function trocarAbaCampanhas(aba) {
+  S.abaCampanhas = aba;
+  ['programadas','andamento','executadas'].forEach(a => {
+    const b = document.getElementById('camp-tab-' + a);
+    if (b) b.classList.toggle('active', a === aba);
+  });
+  renderCampanhasProgramadasDesktop();
+}
+function hojeISO() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+function dataBR(iso) { if (!iso) return ''; const [a,m,d] = iso.split('-'); return d + '/' + m + '/' + a; }
+function diasEntreISO(a, b) { return Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000); }
+function inicioPeriodoCampanhasMs(v) {
+  if (v === 'tudo') return 0;
+  if (v === 'ano') return new Date(new Date().getFullYear(), 0, 1).getTime();
+  return Date.now() - Number(v || 30) * 86400000;
+}
+// Execuções (trajetos) que pertencem a uma campanha programada
+function execucoesDaProgramada(id, p) {
+  const todas = S.campanhasTodas || S.campanhasAtivas || {};
+  const ids = new Set(p.execucoesIds || []);
+  Object.entries(todas).forEach(([eid, e]) => { if (!e.programada && e.programadaOrigemId === id) ids.add(eid); });
+  return [...ids].map(eid => todas[eid] ? { id: eid, ...todas[eid] } : null).filter(Boolean);
+}
+// Monta os itens do painel a partir de S.campanhasTodas
+function itensPainelCampanhas() {
+  const todas = S.campanhasTodas || S.campanhasAtivas || {};
+  const itens = [];
+  Object.entries(todas).forEach(([id, c]) => {
+    if (c.programada) {
+      const execs = execucoesDaProgramada(id, c);
+      const aba = c.status === 'concluida' ? 'executadas' : (c.status === 'em_andamento' || execs.length ? 'andamento' : 'programadas');
+      itens.push({ id, c, programada: true, execs, aba });
+    } else if (!c.programadaOrigemId || !todas[c.programadaOrigemId]) {
+      itens.push({ id, c, programada: false, execs: [{ id, ...c }], aba: c.ativa ? 'andamento' : 'executadas' });
+    }
+  });
+  return itens;
+}
+// Vazamentos achados durante as execuções (mesma cidade/DMC, dentro da janela de tempo)
+function vazamentosDasExecucoes(execs) {
+  const achados = new Map();
+  execs.forEach(e => {
+    const ini = msDoCampo(e.iniciadoEm); if (!ini) return;
+    const fim = msDoCampo(e.finalizadoEm) || (e.ativa ? Date.now() : (msDoCampo(e.atualizadoEm) || ini));
+    (S.leaks || []).forEach(l => {
+      if (l.cidade !== e.cidade) return;
+      if (e.dmc && l.dmc !== e.dmc && !nomesDMCBatem(l.dmc, e.dmc)) return;
+      const t = msDoCampo(l.criadoEm);
+      if (t && t >= ini && t <= fim) achados.set(l.id || (l.cidade + t), l);
+    });
+  });
+  return [...achados.values()];
+}
+function metricasItemCampanha(it) {
+  const execs = it.execs || [];
+  let km = 0, tempo = 0, iniMs = null, fimMs = null, algumaAtiva = false;
+  const dias = new Set(), tecnicos = new Set();
+  execs.forEach(e => {
+    km += distanciaCampanhaM(e) / 1000;
+    const i = msDoCampo(e.iniciadoEm), f = msDoCampo(e.finalizadoEm);
+    if (e.ativa) { algumaAtiva = true; if (i) tempo += Math.max(0, Date.now() - i - (e.pausadoAcumuladoMs || 0)); }
+    else tempo += e.duracaoEfetivaMs || (i && f ? f - i : 0);
+    if (i) { dias.add(new Date(i).toDateString()); if (iniMs == null || i < iniMs) iniMs = i; }
+    const fimEx = f || msDoCampo(e.atualizadoEm) || i;
+    if (fimEx && (fimMs == null || fimEx > fimMs)) fimMs = fimEx;
+    if (e.usuarioNome) tecnicos.add(e.usuarioNome);
+  });
+  const vaz = vazamentosDasExecucoes(execs);
+  let pctRede = null, extRedeKm = null;
+  const c = it.c;
+  if (c.dmc && c.cidade) {
+    const d = typeof dmcObjPorNome === 'function' ? dmcObjPorNome(c.cidade, c.dmc) : null;
+    if (d && d.extensaoRede) { extRedeKm = d.extensaoRede / 1000; pctRede = extRedeKm > 0 ? km / extRedeKm * 100 : null; }
+  }
+  return { km, tempo, dias: dias.size, tecnicos: [...tecnicos], vaz: vaz.length, vazPorKm: km >= 0.05 ? vaz.length / km : null,
+           iniMs, fimMs, algumaAtiva, pctRede, extRedeKm };
+}
+function fmtKm(km) { return km < 1 ? Math.round(km * 1000) + ' m' : km.toFixed(km < 10 ? 2 : 1).replace('.', ',') + ' km'; }
+function fmtNum(v, casas) { return v == null ? '—' : v.toFixed(casas).replace('.', ','); }
+
+function popularFiltroCidadeCampanhas() {
+  const sel = document.getElementById('camp-f-cidade');
+  if (!sel) return;
+  const cur = sel.value;
+  const ids = new Set(Object.values(S.campanhasTodas || {}).map(c => c.cidade).filter(Boolean));
+  const lista = (S.cidades || []).filter(c => ids.has(c.id)).sort((a,b) => (a.nome||'').localeCompare(b.nome||''));
+  sel.innerHTML = '<option value="">Todas as cidades</option>' + lista.map(c => `<option value="${escHtml(c.id)}">${escHtml(c.nome)}</option>`).join('');
+  if (cur && ids.has(cur)) sel.value = cur;
+}
+
 function renderCampanhasProgramadasDesktop() {
   const el = document.getElementById('campanhas-programadas-list');
   if (!el) return;
-  const programadas = Object.entries(S.campanhasAtivas).filter(([id,c]) => c.programada);
-  if (!programadas.length) {
-    el.innerHTML = '<p style="font-size:12px;color:var(--text2);text-align:center;padding:20px">Nenhuma campanha programada ainda.</p>';
-    return;
+  popularFiltroCidadeCampanhas();
+  const fCid = document.getElementById('camp-f-cidade')?.value || '';
+  const fPer = document.getElementById('camp-f-periodo')?.value || 'ano';
+  const fBusca = normTxt(document.getElementById('camp-f-busca')?.value || '');
+  const desdeMs = inicioPeriodoCampanhasMs(fPer);
+  const hoje = hojeISO();
+
+  const nomeCid = id => (S.cidades.find(c => c.id === id) || {}).nome || '';
+  let itens = itensPainelCampanhas().filter(it => !fCid || it.c.cidade === fCid);
+  itens.forEach(it => { it.m = metricasItemCampanha(it); });
+  if (fBusca) itens = itens.filter(it => normTxt([it.c.nome, it.c.dmc, nomeCid(it.c.cidade), ...(it.m.tecnicos)].join(' ')).includes(fBusca));
+
+  // ---- Indicadores (execuções iniciadas no período + programadas pendentes)
+  let kmP = 0, execP = [], nExec = 0;
+  itens.forEach(it => it.execs.forEach(e => {
+    const i = msDoCampo(e.iniciadoEm);
+    if (i && i >= desdeMs) { kmP += distanciaCampanhaM(e) / 1000; execP.push(e); }
+  }));
+  const vazP = vazamentosDasExecucoes(execP).length;
+  nExec = itens.filter(it => it.aba === 'executadas' && (it.m.fimMs || 0) >= desdeMs).length;
+  const pendentes = itens.filter(it => it.aba === 'programadas');
+  const atrasadas = pendentes.filter(it => it.c.dataPrevista && it.c.dataPrevista < hoje);
+  // DMCs (sem as áreas de geofonamento) sem campanha nos últimos 12 meses
+  const umAno = Date.now() - 365 * 86400000;
+  const comCampanha = new Set();
+  Object.values(S.campanhasTodas || {}).forEach(e => {
+    if (e.programada || !e.dmc) return;
+    const i = msDoCampo(e.iniciadoEm); if (i && i >= umAno) comCampanha.add(e.cidade + '::' + normTxt(e.dmc));
+  });
+  const semCampanha = [];
+  (S.cidades || []).filter(c => !fCid || c.id === fCid).forEach(c => (c.dmcs || []).forEach(d => {
+    if (!d.nome || (typeof DMC_SEM_DMC !== 'undefined' && d.nome === DMC_SEM_DMC)) return;
+    if (typeof ehAreaGeofonamento === 'function' && ehAreaGeofonamento(d)) return;
+    const tem = [...comCampanha].some(k => { const [cid, n] = k.split('::'); return cid === c.id && (n === normTxt(d.nome) || nomesDMCBatem(n, d.nome)); });
+    if (!tem) semCampanha.push(c.nome + ' — ' + labelDMCGestao(d));
+  }));
+  const perTxt = { '30': '30 dias', '90': '90 dias', ano: 'no ano', tudo: 'total' }[fPer];
+  const ind = document.getElementById('camp-indicadores');
+  if (ind) ind.innerHTML = `
+    <div class="stat-card"><span class="num">${nExec}</span><div class="lbl">Executadas (${perTxt})</div></div>
+    <div class="stat-card"><span class="num">${fmtKm(kmP)}</span><div class="lbl">Km geofonados</div></div>
+    <div class="stat-card"><span class="num">${vazP}</span><div class="lbl">Vazamentos achados</div></div>
+    <div class="stat-card"><span class="num">${kmP >= 0.05 ? fmtNum(vazP / kmP, 2) : '—'}</span><div class="lbl">Vazamentos / km</div></div>
+    <div class="stat-card"><span class="num">${pendentes.length}${atrasadas.length ? ` <span style="font-size:12px;color:var(--red)">(${atrasadas.length} atras.)</span>` : ''}</span><div class="lbl">Programadas</div></div>
+    <div class="stat-card" style="cursor:pointer" title="${escHtml(semCampanha.slice(0, 60).join('\n'))}${semCampanha.length > 60 ? '\n…' : ''}" onclick="toast('DMCs sem campanha há 12 meses: passe o mouse para ver a lista')"><span class="num" style="color:${semCampanha.length ? 'var(--amber)' : 'inherit'}">${semCampanha.length}</span><div class="lbl">DMCs sem campanha 12 m</div></div>`;
+
+  // ---- Contagem nas abas
+  const cont = { programadas: 0, andamento: 0, executadas: 0 };
+  itens.forEach(it => { if (it.aba !== 'executadas' || (it.m.fimMs || 0) >= desdeMs) cont[it.aba]++; });
+  [['programadas','Programadas'],['andamento','Em andamento'],['executadas','Executadas']].forEach(([a, t]) => {
+    const b = document.getElementById('camp-tab-' + a); if (b) b.textContent = t + ' (' + cont[a] + ')';
+  });
+
+  // ---- Lista da aba
+  const aba = S.abaCampanhas || 'programadas';
+  let lista = itens.filter(it => it.aba === aba);
+  if (aba === 'executadas') lista = lista.filter(it => (it.m.fimMs || 0) >= desdeMs).sort((a,b) => (b.m.fimMs||0) - (a.m.fimMs||0));
+  else if (aba === 'programadas') lista.sort((a,b) => (a.c.dataPrevista || '9999') < (b.c.dataPrevista || '9999') ? -1 : (a.c.dataPrevista || '9999') > (b.c.dataPrevista || '9999') ? 1 : (msDoCampo(a.c.criadoEm)||0) - (msDoCampo(b.c.criadoEm)||0));
+  else lista.sort((a,b) => (b.m.algumaAtiva - a.m.algumaAtiva) || ((b.m.fimMs||0) - (a.m.fimMs||0)));
+
+  const vazio = { programadas: 'Nenhuma campanha programada aguardando.', andamento: 'Nenhuma campanha em andamento.', executadas: 'Nenhuma campanha executada neste período.' }[aba];
+  if (!lista.length) { el.innerHTML = `<p style="font-size:12px;color:var(--text2);text-align:center;padding:20px">${vazio}</p>`; return; }
+  el.innerHTML = lista.map(it => cartaoCampanhaDesktop(it, hoje)).join('');
+}
+
+function cartaoCampanhaDesktop(it, hoje) {
+  const { id, c, m } = it;
+  const podeEditar = it.programada && podeProgramaBaseNoItem(c.cidade);
+  const cid = S.cidades.find(x => x.id === c.cidade);
+  // Selo de situação
+  let selo;
+  if (it.aba === 'programadas') {
+    if (c.dataPrevista && c.dataPrevista < hoje) selo = `<span class="badge red">Atrasada ${diasEntreISO(c.dataPrevista, hoje)} d</span>`;
+    else if (c.dataPrevista === hoje) selo = '<span class="badge amber">Hoje</span>';
+    else selo = '<span class="badge gray">Pendente</span>';
+  } else if (it.aba === 'andamento') {
+    selo = m.algumaAtiva ? '<span class="badge purple"><i class="ti ti-walk" style="font-size:11px"></i> Em campo agora</span>' : '<span class="badge amber">Em andamento</span>';
+  } else selo = '<span class="badge teal">Concluída</span>';
+  const tipo = it.programada ? '' : ' <span class="badge gray" title="Iniciada no celular sem programação">Livre</span>';
+  const equipesTxt = (c.equipesDesignadas || []).length
+    ? c.equipesDesignadas.map(eid => S.equipes.find(e => e.id === eid)?.codigo || eid).join(', ') : '';
+  const linhas = [];
+  linhas.push('<i class="ti ti-map-pin" style="font-size:11px"></i> ' + escHtml(cid ? cid.nome : '—') + (c.dmc ? ' · DMC ' + escHtml(c.dmc) : ' · sem DMC'));
+  if (it.programada) {
+    const prev = c.dataPrevista ? 'Prevista para <b>' + dataBR(c.dataPrevista) + '</b>' : 'Sem data prevista';
+    linhas.push('<i class="ti ti-calendar" style="font-size:11px"></i> ' + prev + (podeEditar && it.aba !== 'executadas'
+      ? ` <input type="date" value="${escHtml(c.dataPrevista || '')}" onchange="reprogramarCampanha('${id}', this.value)" title="Alterar a data prevista" style="font-size:11px;padding:1px 4px;border:1px solid var(--border);border-radius:6px;margin-left:4px">` : ''));
+    if (equipesTxt) linhas.push('<i class="ti ti-users" style="font-size:11px"></i> Equipes designadas: ' + escHtml(equipesTxt));
   }
-  // Mais recentes primeiro
-  programadas.sort((a,b) => (b[1].criadoEm?.toMillis?.()||0) - (a[1].criadoEm?.toMillis?.()||0));
-  el.innerHTML = programadas.map(([id, c]) => {
-    const cor = STATUS_CAMPANHA_CORES[c.status] || 'gray';
-    const label = STATUS_CAMPANHA_LABELS[c.status] || c.status;
-    const equipesTxt = (c.equipesDesignadas||[]).length
-      ? c.equipesDesignadas.map(eid => S.equipes.find(e=>e.id===eid)?.codigo || eid).join(', ')
-      : 'Qualquer equipe';
-    const participantes = c.participantes || [];
-    const participantesTxt = participantes.length
-      ? participantes.map(p => p.nome).join(', ')
-      : null;
-    return `<div class="card" style="margin-bottom:8px">
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-        <span style="font-size:13px;font-weight:600;flex:1">${escHtml(c.nome)}</span>
-        <span class="badge ${cor}">${label}</span>
-      </div>
-      <div style="font-size:11px;color:var(--text2)">Equipes designadas: ${equipesTxt}</div>
-      ${participantesTxt ? `<div style="font-size:11px;color:var(--purple);margin-top:3px"><i class="ti ti-users" style="font-size:11px"></i> Aderiram (${participantes.length}): ${participantesTxt}</div>` : ''}
-      ${podeProgramaBaseNoItem(c.cidade) ? `<div style="display:flex;gap:6px;margin-top:8px">
-        ${c.status !== 'concluida' ? `<button class="btn success sm" onclick="marcarCampanhaProgramadaConcluida('${id}')"><i class="ti ti-check"></i> Marcar concluída</button>` : ''}
-        <button class="btn danger sm" onclick="removerCampanhaProgramada('${id}')"><i class="ti ti-trash"></i> Remover</button>
-      </div>` : ''}
-    </div>`;
-  }).join('');
+  if (m.iniMs) {
+    const di = new Date(m.iniMs).toLocaleDateString('pt-BR'), df = m.fimMs ? new Date(m.fimMs).toLocaleDateString('pt-BR') : '';
+    linhas.push('<i class="ti ti-player-play" style="font-size:11px"></i> Executada ' + (df && df !== di ? 'de ' + di + ' a ' + df : 'em ' + di));
+  }
+  if (m.tecnicos.length) linhas.push('<i class="ti ti-user" style="font-size:11px"></i> ' + escHtml(m.tecnicos.join(', ')));
+
+  const metricas = (it.execs.length && m.iniMs) ? `<div class="camp-met">
+      <div><b>${fmtKm(m.km)}</b>percorridos</div>
+      <div><b>${m.dias}</b>${m.dias === 1 ? 'dia' : 'dias'} · ${formatarDuracaoMs(m.tempo)}</div>
+      <div><b>${m.vaz}</b>vazamentos</div>
+      <div><b>${m.vazPorKm == null ? '—' : fmtNum(m.vazPorKm, 2)}</b>vaz. / km</div>
+      ${m.pctRede != null ? `<div title="km percorridos ÷ ${fmtNum(m.extRedeKm, 1)} km de rede do DMC (aproximação: inclui repasses)"><b>${fmtNum(Math.min(m.pctRede, 999), 0)}%</b>da rede do DMC</div>` : ''}
+    </div>` : '';
+
+  const botoes = [];
+  if (it.execs.some(e => pontosDoCampo(e).length >= 2)) botoes.push(`<button class="btn sm" onclick="verCampanhaNoMapa('${id}')"><i class="ti ti-map-2"></i> Ver no mapa</button>`);
+  if (podeEditar) {
+    if (c.status !== 'concluida') botoes.push(`<button class="btn success sm" onclick="marcarCampanhaProgramadaConcluida('${id}')"><i class="ti ti-check"></i> Marcar concluída</button>`);
+    else botoes.push(`<button class="btn sm" onclick="reabrirCampanhaProgramada('${id}')"><i class="ti ti-arrow-back-up"></i> Reabrir</button>`);
+    botoes.push(`<button class="btn danger sm" onclick="removerCampanhaProgramada('${id}')"><i class="ti ti-trash"></i> Remover</button>`);
+  }
+  return `<div class="card camp-card">
+    <div style="display:flex;align-items:center;gap:8px">
+      <span style="font-size:13px;font-weight:600;flex:1">${escHtml(c.nome)}${tipo}</span>
+      ${selo}
+    </div>
+    ${linhas.map(l => '<div class="camp-sub">' + l + '</div>').join('')}
+    ${metricas}
+    ${botoes.length ? `<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">${botoes.join('')}</div>` : ''}
+  </div>`;
+}
+
+async function reprogramarCampanha(id, novaData) {
+  const c = (S.campanhasTodas || {})[id] || S.campanhasAtivas[id];
+  if (c && !podeProgramaBaseNoItem(c.cidade)) { toast('🔒 Sem permissão nesta cidade'); return; }
+  await window.FB.setDoc(window.FB.doc(window.FB.db, 'campanhas', id), { dataPrevista: novaData || '' }, { merge:true });
+  toast(novaData ? '📅 Nova data: ' + dataBR(novaData) : 'Data prevista removida');
+}
+async function reabrirCampanhaProgramada(id) {
+  const c = (S.campanhasTodas || {})[id];
+  if (!c || !podeProgramaBaseNoItem(c.cidade)) { toast('🔒 Sem permissão nesta cidade'); return; }
+  const temExec = execucoesDaProgramada(id, c).length > 0;
+  await window.FB.setDoc(window.FB.doc(window.FB.db, 'campanhas', id), { status: temExec ? 'em_andamento' : 'pendente' }, { merge:true });
+  toast('Campanha reaberta');
+}
+
+// Destaca no mapa (desktop) os trajetos de uma campanha — camada temporária,
+// some ao voltar para a aba Campanhas ou ao destacar outra.
+let camadaDestaqueCampanha = null;
+function limparDestaqueCampanha() {
+  if (camadaDestaqueCampanha && typeof mapPC !== 'undefined' && mapPC) mapPC.removeLayer(camadaDestaqueCampanha);
+  camadaDestaqueCampanha = null;
+}
+function verCampanhaNoMapa(id) {
+  const it = itensPainelCampanhas().find(x => x.id === id);
+  if (!it) return;
+  switchTab('map-pc', 'tabs-pc');
+  setTimeout(() => {
+    if (typeof mapPC === 'undefined' || !mapPC) { toast('Mapa não disponível'); return; }
+    limparDestaqueCampanha();
+    camadaDestaqueCampanha = L.featureGroup();
+    it.execs.forEach(e => {
+      const tr = trechosDoCampo(e);
+      if (!tr || !tr.length) return;
+      const cor = e.cor || corPadraoPorUid(e.usuarioUid);
+      L.polyline(tr, { color: '#fff', weight: 9, opacity: .85, pane: 'paneCampanhas' }).addTo(camadaDestaqueCampanha);
+      L.polyline(tr, { color: cor, weight: 5, opacity: 1, pane: 'paneCampanhas' })
+        .bindPopup('<b>' + escHtml(it.c.nome) + '</b><br><small>' + escHtml(e.usuarioNome || '') + ' · ' +
+          (msDoCampo(e.iniciadoEm) ? new Date(msDoCampo(e.iniciadoEm)).toLocaleDateString('pt-BR') : '') + ' · ' + fmtKm(distanciaCampanhaM(e) / 1000) + '</small>')
+        .addTo(camadaDestaqueCampanha);
+    });
+    camadaDestaqueCampanha.addTo(mapPC);
+    try { mapPC.invalidateSize(); mapPC.fitBounds(camadaDestaqueCampanha.getBounds(), { padding: [40, 40], maxZoom: 17 }); } catch (e) {}
+    toast('Trajeto destacado — volte em Campanhas para limpar');
+  }, 150);
 }
 
 async function marcarCampanhaProgramadaConcluida(id) {
@@ -14643,7 +14959,7 @@ function gerarRelatorioCampanhas() {
     const inicioMs = msDoCampo(c.iniciadoEm);
     const fimMs = msDoCampo(c.finalizadoEm);
     const duracaoMs = c.duracaoEfetivaMs || (fimMs && inicioMs ? fimMs - inicioMs : 0);
-    const distanciaM = c.distanciaFinalM || distanciaTotalPercurso(pontosDoCampo(c));
+    const distanciaM = distanciaCampanhaM(c);
     distanciaTotalM += distanciaM;
     duracaoTotalMs += duracaoMs;
 
@@ -14719,7 +15035,7 @@ function gerarRelatorioCampanhaPorDMC() {
     const inicioMs = msDoCampo(c.iniciadoEm);
     const fimMs = msDoCampo(c.finalizadoEm);
     const duracaoMs = c.duracaoEfetivaMs || (fimMs && inicioMs ? fimMs - inicioMs : 0);
-    const distanciaM = c.distanciaFinalM || distanciaTotalPercurso(pontosDoCampo(c));
+    const distanciaM = distanciaCampanhaM(c);
     grupos[chave].campanhas.push({ inicioMs, duracaoMs, distanciaM });
     if (c.usuarioUid) grupos[chave].equipesUids.add(c.usuarioUid);
   });
@@ -20203,7 +20519,7 @@ function switchTab(tabId, tabsId) {
   if(tabId==='usuarios') { renderUsuariosPanel(); modulos_renderPainel(); }
   if(tabId==='macromedicao') macro_abrirAba();
   if(tabId==='setorizacao') setor_abrirAba();
-  if(tabId==='campanhas-pc') { renderProgEquipesCheckboxes(); renderCampanhasProgramadasDesktop(); }
+  if(tabId==='campanhas-pc') { limparDestaqueCampanha(); renderProgEquipesCheckboxes(); renderCampanhasProgramadasDesktop(); }
   if(tabId==='register') { voltarParaListaRegistro(); }
 }
 

@@ -1014,6 +1014,9 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
             <button class="btn" onclick="document.getElementById('up-dmc-xlsx').click()">
               <i class="ti ti-file-spreadsheet"></i> Importar planilha de DMCs (.xlsx)
             </button>
+            <a class="btn" href="modelo-cadastro-cidades-dmcs.xlsx" download="Modelo cadastro cidades e DMCs - GeoFon.xlsx" style="text-decoration:none" title="Planilha em branco (abas Municipios e DMCs) para o cadastro inicial de um setor — preencha e importe com o botão ao lado">
+              <i class="ti ti-download"></i> Baixar modelo da planilha
+            </a>
             <button class="btn" onclick="if(confirm('Detectar e mesclar DMCs com o mesmo nome duplicados em cada cidade? Vazamentos já registrados são migrados automaticamente para o registro que sobrar.'))detectarEMesclarDMCsDuplicados()">
               <i class="ti ti-git-merge"></i> Detectar e mesclar DMCs duplicados
             </button>
@@ -1023,7 +1026,7 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
             <b>Dividir</b> = DMC com mais de 30 km de rede ou mais de 5.000 ligações. "Verificar" = só a extensão aproximada (percorrida em campanhas) passa de 30 km — falta o contorno ou a rede para calcular a extensão real.
           </p>
           <p style="font-size:10px;color:var(--text3);margin-top:4px">
-            Importar planilha: atualiza ligações, situação, macromedidor, supervisório, cód. GIS e data de atualização (célula vazia não apaga nada; a extensão de rede é a do app) dos DMCs já cadastrados (casando pela Sigla DMC) e adiciona os que ainda não existem — nada é apagado. Município novo é criado automaticamente com coordenada obtida por nome (marcada para conferência).
+            Importar planilha: atualiza ligações, situação, macromedidor, supervisório, cód. GIS e data de atualização (célula vazia não apaga nada; a extensão de rede é a do app) dos DMCs já cadastrados (casando pela Sigla DMC) e adiciona os que ainda não existem — nada é apagado. Município novo é criado automaticamente — com a coordenada da aba Municipios, se informada, ou obtida por nome (marcada para conferência). Cadastro inicial de um setor: use o <b>modelo da planilha</b> (aba Municipios = prefixo, regional, código AS e coordenada; aba DMCs = um DMC por linha).
           </p>
         </div>
 
@@ -1296,6 +1299,12 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
               Cada tipo de vazamento pode ter um código de serviço padrão, que já vem sugerido no formulário de registro (a equipe ainda pode trocar se precisar).
             </p>
           </div>
+          <div id="cfg-copiar-sepes-tipos" class="card hidden cfg-copiar-sepes" style="background:var(--amber-l);margin-bottom:10px">
+            <p style="font-size:11.5px;color:var(--amber);line-height:1.6;margin-bottom:8px">
+              <b>Setor começando agora?</b> Dá para partir da mesma configuração do SEPES: códigos de serviço, tipos de vazamento (com o código padrão de cada um) e geofones. Só entra o que ainda não existe neste setor — depois é só ajustar aqui.
+            </p>
+            <button class="btn sm primary" onclick="copiarConfigDoSEPES()"><i class="ti ti-copy"></i> Copiar configuração do SEPES</button>
+          </div>
           <div class="section-title" style="font-size:10px">Códigos de serviço</div>
           <div id="config-servicos" style="margin-bottom:10px"></div>
           <button class="btn sm" onclick="adicionarServicoManual()">
@@ -1314,6 +1323,12 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
             <p style="font-size:11.5px;color:var(--blue-d);line-height:1.6">
               Cada equipe pode ter um geofone vinculado, que já vem pré-selecionado no registro de vazamento — pode ser trocado pela equipe se necessário.
             </p>
+          </div>
+          <div id="cfg-copiar-sepes-geofones" class="card hidden cfg-copiar-sepes" style="background:var(--amber-l);margin-bottom:10px">
+            <p style="font-size:11.5px;color:var(--amber);line-height:1.6;margin-bottom:8px">
+              <b>Setor começando agora?</b> Dá para partir da mesma configuração do SEPES: códigos de serviço, tipos de vazamento (com o código padrão de cada um) e geofones. Só entra o que ainda não existe neste setor — depois é só ajustar aqui.
+            </p>
+            <button class="btn sm primary" onclick="copiarConfigDoSEPES()"><i class="ti ti-copy"></i> Copiar configuração do SEPES</button>
           </div>
           <div id="config-geofones"></div>
           <button class="btn sm" onclick="adicionarGeofoneManual()">
@@ -3311,6 +3326,7 @@ function renderConfigServicos() {
 }
 
 function renderConfigTipos() {
+  atualizarCardCopiarSEPES();
   const elT = document.getElementById('config-tipos');
   if (!elT) return;
   elT.innerHTML = S.tiposVazamento.map(t => `
@@ -3331,6 +3347,7 @@ function renderConfigTipos() {
 // GEOFONES — cadastro e vínculo com equipe (pré-seleção no registro)
 // ================================================================
 function renderConfigGeofones() {
+  atualizarCardCopiarSEPES();
   const el = document.getElementById('config-geofones');
   if (!el) return;
   el.innerHTML = S.geofones.map(g => `
@@ -3341,6 +3358,63 @@ function renderConfigGeofones() {
         <i class="ti ti-trash" style="font-size:12px"></i>
       </button>
     </div>`).join('') || '<p style="font-size:11.5px;color:var(--text2)">Nenhum geofone cadastrado.</p>';
+}
+
+// ================================================================
+// Copiar configuração do SEPES (17/12/2026) — apoio aos demais setores
+// ================================================================
+// O admin de outro setor (SEPEN/SEPEM/SEPEO) copia para o PRÓPRIO setor os códigos de
+// serviço, tipos de vazamento e geofones do SEPES. Só cria o que ainda não existe
+// (serviço pelo código, tipo e geofone pelo nome) e nunca mexe no SEPES. Botão manual
+// de propósito: o app não cria nada sozinho quando uma lista vem vazia (incidente de
+// 23/11/2026). A regra do Firestore libera a LEITURA dessas 3 coleções do SEPES para
+// qualquer aprovado; a gravação continua só do admin, no próprio setor.
+function podeCopiarConfigSEPES() {
+  return S.userDoc?.role === 'admin' && setorAtual() !== 'SEPES' && !dipeoObservando();
+}
+function atualizarCardCopiarSEPES() {
+  const mostrar = podeCopiarConfigSEPES();
+  document.querySelectorAll('.cfg-copiar-sepes').forEach(el => el.classList.toggle('hidden', !mostrar));
+}
+async function copiarConfigDoSEPES() {
+  if (!podeCopiarConfigSEPES()) { toast('Só o administrador de outro setor pode copiar a configuração do SEPES'); return; }
+  const setor = setorAtual();
+  if (!confirm('Copiar para o ' + setor + ' os códigos de serviço, tipos de vazamento e geofones cadastrados no SEPES?\n\nSó entra o que ainda não existe aqui; nada é apagado nem alterado no SEPES.')) return;
+  const { db, collection, query, where, getDocs, doc, setDoc } = window.FB;
+  const ler = async c => (await getDocs(query(collection(db, c), where('setor', '==', 'SEPES')))).docs.map(d => d.data()).filter(x => x && !x.removido);
+  let srv, tipos, geos;
+  try { [srv, tipos, geos] = await Promise.all([ler('servicos'), ler('tiposVazamento'), ler('geofones')]); }
+  catch (e) { console.warn(e); toast('⚠️ Não consegui ler a configuração do SEPES: ' + (e.code || e.message || e)); return; }
+  const n = { s: 0, t: 0, g: 0 };
+  const mapaSrv = {}; // id do serviço no SEPES -> id do serviço neste setor
+  const semId = o => { const x = { ...o }; delete x.removido; return x; };
+  try {
+    for (const s of srv) {
+      const ja = S.servicos.find(x => String(x.codigo || '').trim() === String(s.codigo || '').trim());
+      if (ja) { mapaSrv[s.id] = ja.id; continue; }
+      const id = setor + '_' + s.id;
+      await setDoc(doc(db, 'servicos', id), { ...semId(s), id, setor });
+      mapaSrv[s.id] = id; n.s++;
+    }
+    for (const t of tipos) {
+      if (S.tiposVazamento.find(x => textoBusca(x.nome) === textoBusca(t.nome))) continue;
+      const id = setor + '_' + t.id;
+      await setDoc(doc(db, 'tiposVazamento', id), { ...semId(t), id, setor, servicoPadrao: (t.servicoPadrao && mapaSrv[t.servicoPadrao]) || '' });
+      n.t++;
+    }
+    for (const g of geos) {
+      if (S.geofones.find(x => textoBusca(x.nome) === textoBusca(g.nome))) continue;
+      const id = setor + '_' + g.id;
+      await setDoc(doc(db, 'geofones', id), { ...semId(g), id, setor });
+      n.g++;
+    }
+  } catch (e) {
+    console.warn(e);
+    toast('⚠️ Cópia interrompida: ' + (e.code || e.message || e) + ' — o que já foi copiado ficou; pode clicar de novo');
+    return;
+  }
+  if (!n.s && !n.t && !n.g) toast('Nada a copiar — este setor já tem todos os itens do SEPES');
+  else toast('✓ Copiado do SEPES: ' + n.s + ' código(s) de serviço, ' + n.t + ' tipo(s) de vazamento, ' + n.g + ' geofone(s)');
 }
 
 async function adicionarGeofoneManual() {
@@ -13246,7 +13320,8 @@ async function buscarCoordenadaPorNome(nomeMunicipio, estado) {
 // a partir do nome do município — usado só quando a planilha não tem a Sigla desse
 // município na aba de referência (fallback raro, a maioria vem da aba "Dados").
 function gerarPrefixoDisponivel(nome, mapaCidades) {
-  const base = normTxt(nome).replace(/[^A-Z]/g, '').slice(0, 3) || 'DMC';
+  // sem acento antes de filtrar as letras ("Itá" virava "IT" — 17/12/2026)
+  const base = normTxt(String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')).replace(/[^A-Z]/g, '').slice(0, 3) || 'DMC';
   if (!mapaCidades.has(base)) return base;
   for (let n = 1; n < 100; n++) {
     const tentativa = base.slice(0, 2) + n;
@@ -13295,6 +13370,14 @@ function aplicarCamposTecnicosPlanilhaDMC(d, r) {
   if (r.ultimaAtualizacao) d.ultimaAtualizacao = r.ultimaAtualizacao;
 }
 
+// Número de uma célula de planilha (aceita vírgula decimal: "-28,7057"). null se vazia/inválida.
+function numeroPlanilha(v) {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return isFinite(v) ? v : null;
+  const n = parseFloat(String(v).trim().replace(/\s/g, '').replace(',', '.'));
+  return isFinite(n) ? n : null;
+}
+
 async function processarPlanilhaDMCs(wb) {
   // 1) Acha a aba com os dados de DMC (procura pelo cabeçalho "Sigla DMC" em vez de
   // depender do nome da aba, que pode variar de planilha pra planilha).
@@ -13305,22 +13388,44 @@ async function processarPlanilhaDMCs(wb) {
     const idx = acharColuna(linhas[0], ['Sigla DMC']);
     if (idx >= 0) { abaDMCs = nomeAba; headerDMCs = linhas[0]; linhasDMCs = linhas.slice(1); break; }
   }
-  if (!linhasDMCs) { toast('Não encontrei a coluna "Sigla DMC" em nenhuma aba da planilha'); return; }
-
   // 2) Acha (opcionalmente) a aba de referência Município → Sigla do município, pra
   // conseguir casar com o prefixo (c.prefixo) já usado no app. Se essa aba não existir
   // ou o município não for achado nela, cai pra comparação direta pelo NOME da cidade.
+  // Desde 17/12/2026 (cadastro inicial dos outros setores, modelo de planilha) a mesma
+  // aba também pode trazer Regional, Código AS (SCI), Latitude e Longitude, e todo
+  // município listado nela é criado mesmo que ainda não tenha nenhum DMC.
   let mapaMunicipioSigla = {};
+  const infoMunicipios = new Map(); // municipioNorm -> { nome, sigla, regional, codigoAS, coords }
   for (const nomeAba of wb.SheetNames) {
     const linhas = XLSX.utils.sheet_to_json(wb.Sheets[nomeAba], { header: 1, raw: true, defval: null });
     if (!linhas.length) continue;
     const idxMun = acharColuna(linhas[0], ['Municipio', 'Município']);
-    const idxSigla = acharColuna(linhas[0], ['Sigla']);
+    const idxSigla = acharColuna(linhas[0], ['Sigla', 'Prefixo', 'Sigla do município', 'Sigla do municipio']);
     if (idxMun >= 0 && idxSigla >= 0) {
-      linhas.slice(1).forEach(l => { if (l[idxMun] && l[idxSigla]) mapaMunicipioSigla[normTxt(l[idxMun])] = normTxt(l[idxSigla]); });
+      const idxReg = acharColuna(linhas[0], ['Regional', 'Agência', 'Agencia', 'Agência Regional']);
+      const idxAS = acharColuna(linhas[0], ['Código AS (SCI)', 'Cód. AS (SCI)', 'Código AS', 'Codigo AS', 'Cód. AS', 'Cod AS', 'Código SCI']);
+      const idxLat = acharColuna(linhas[0], ['Latitude', 'Lat']);
+      const idxLng = acharColuna(linhas[0], ['Longitude', 'Lon', 'Lng']);
+      linhas.slice(1).forEach(l => {
+        if (!l || l[idxMun] == null || String(l[idxMun]).trim() === '') return;
+        const norm = normTxt(l[idxMun]);
+        const sigla = l[idxSigla] ? normTxt(l[idxSigla]).replace(/[^A-Z0-9]/g, '') : '';
+        if (sigla) mapaMunicipioSigla[norm] = sigla;
+        const lat = numeroPlanilha(idxLat >= 0 ? l[idxLat] : null), lng = numeroPlanilha(idxLng >= 0 ? l[idxLng] : null);
+        const asRaw = idxAS >= 0 ? l[idxAS] : null;
+        infoMunicipios.set(norm, {
+          nome: String(l[idxMun]).trim(), sigla,
+          regional: (idxReg >= 0 && l[idxReg]) ? String(l[idxReg]).trim().toUpperCase() : '',
+          codigoAS: asRaw != null ? String(typeof asRaw === 'number' ? Math.round(asRaw) : asRaw).replace(/\D/g, '') : '',
+          // Só aceita coordenada dentro de Santa Catarina (evita lat/long trocadas ou sem sinal)
+          coords: (lat != null && lng != null && lat > -30 && lat < -25 && lng > -54.5 && lng < -48) ? [lat, lng] : null
+        });
+      });
       break;
     }
   }
+  if (!linhasDMCs && !infoMunicipios.size) { toast('Não encontrei a coluna "Sigla DMC" (aba de DMCs) nem uma aba de municípios (colunas "Municipio" e "Sigla")'); return; }
+  if (!linhasDMCs) { headerDMCs = []; linhasDMCs = []; } // só a aba de municípios: cadastra as cidades
 
   // 3) Índices das colunas que vamos realmente usar: Município, Nome/Sigla DMC, Ligações,
   // Situação e (desde 2026-12-07) Macromedidor, Supervisório, cód GIS e última atualização.
@@ -13338,7 +13443,7 @@ async function processarPlanilhaDMCs(wb) {
   const iSup = acharColuna(headerDMCs, ['Supervisório', 'Supervisorio']);
   const iGis = acharColuna(headerDMCs, ['cód GIS', 'cod GIS', 'Código GIS', 'Codigo GIS', 'Cód. GIS']);
   const iAtualiz = acharColuna(headerDMCs, ['última atualização', 'ultima atualizacao', 'Última Atualização']);
-  if (iMun < 0 || iSiglaDMC < 0) { toast('A planilha precisa ter as colunas "Municipio" e "Sigla DMC"'); return; }
+  if (linhasDMCs.length && (iMun < 0 || iSiglaDMC < 0)) { toast('A planilha precisa ter as colunas "Municipio" e "Sigla DMC"'); return; }
 
   // Mapa de trabalho local (id → objeto da cidade) — TUDO daqui pra frente lê/escreve
   // só nesse mapa, nunca em S.cidades diretamente. Isso evita o mesmo problema que já
@@ -13372,24 +13477,39 @@ async function processarPlanilhaDMCs(wb) {
       });
     }
   });
+  // Municípios listados na aba Municipios que ainda não existem (mesmo sem DMC na planilha)
+  for (const [municipioNorm, inf] of infoMunicipios) {
+    if (municipiosNovos.has(municipioNorm) || achaCidadePorMunicipio(inf.nome)) continue;
+    municipiosNovos.set(municipioNorm, { nomeOriginal: inf.nome, regional: inf.regional });
+  }
 
   const cidadesCriadas = [];
   const falhasGeocodificacao = [];
-  if (municipiosNovos.size) toast('🔎 Buscando coordenadas de ' + municipiosNovos.size + ' município(s) novo(s)...');
+  const prefixosEmUso = []; // sigla da planilha já usada por OUTRO município deste setor
+  const nBuscar = [...municipiosNovos.keys()].filter(k => !(infoMunicipios.get(k) || {}).coords).length;
+  if (nBuscar) toast('🔎 Buscando coordenadas de ' + nBuscar + ' município(s) novo(s)...');
   for (const [municipioNorm, info] of municipiosNovos) {
+    const inf = infoMunicipios.get(municipioNorm) || {};
     const prefixo = mapaMunicipioSigla[municipioNorm] || gerarPrefixoDisponivel(info.nomeOriginal, mapaCidades);
-    const coord = await buscarCoordenadaPorNome(info.nomeOriginal, 'Santa Catarina');
+    // O prefixo é o ID do documento da cidade: se já existe outra cidade com ele, NÃO
+    // sobrescreve (antes da 17/12 isso trocaria a cidade existente pela nova).
+    if (mapaCidades.has(prefixo)) { prefixosEmUso.push(info.nomeOriginal + ' (' + prefixo + ' já é ' + mapaCidades.get(prefixo).nome + ')'); continue; }
+    let coord = inf.coords ? { lat: inf.coords[0], lng: inf.coords[1] } : null;
+    const automatica = !coord;
+    if (!coord) coord = await buscarCoordenadaPorNome(info.nomeOriginal, 'Santa Catarina');
     if (!coord) { falhasGeocodificacao.push(info.nomeOriginal); continue; }
-    const novaCidade = normalizarDMCsCidade({
+    const dadosCidade = {
       id: prefixo, nome: capitalizarNomeMunicipio(info.nomeOriginal), prefixo,
-      regional: info.regional, dmcs: [], wa: [],
-      coords: [coord.lat, coord.lng], coordsAutomaticas: true
-    });
+      regional: inf.regional || info.regional, dmcs: [], wa: [],
+      coords: [coord.lat, coord.lng], coordsAutomaticas: automatica
+    };
+    if (inf.codigoAS) dadosCidade.codigoAS = inf.codigoAS;
+    const novaCidade = normalizarDMCsCidade(dadosCidade);
     mapaCidades.set(novaCidade.id, novaCidade);
     cidadesCriadas.push(novaCidade);
     // Respeita o limite de uso de cortesia do Nominatim (evita bloqueio por excesso
     // de requisições — importante quando há vários municípios novos na mesma planilha).
-    await new Promise(r => setTimeout(r, 1100));
+    if (automatica) await new Promise(r => setTimeout(r, 1100));
   }
 
   // PASSO 2 — processa cada linha de DMC normalmente (igual antes), agora com todas as
@@ -13411,7 +13531,9 @@ async function processarPlanilhaDMCs(wb) {
     const siglaDMC = String(siglaDMCRaw).trim();
     const nomeDMCPlanilha = (iNomeDMC>=0 && linha[iNomeDMC]) ? String(linha[iNomeDMC]).trim() : '';
     const ligacoes = (iLigacoes>=0 && linha[iLigacoes]!=null && linha[iLigacoes]!=='') ? Number(linha[iLigacoes]) : null;
-    const situacao = (iSituacao>=0 && linha[iSituacao]) ? String(linha[iSituacao]).trim() : null;
+    const situacaoRaw = (iSituacao>=0 && linha[iSituacao]) ? String(linha[iSituacao]).trim() : null;
+    // "em operação", "Em Operação" etc. viram a grafia da lista de situações do app
+    const situacao = situacaoRaw ? ((S.situacoesDMC || []).find(s => textoBusca(s) === textoBusca(situacaoRaw)) || situacaoRaw) : null;
     const tec = lerCamposTecnicosPlanilhaDMC(linha, { iMacro, iSup, iGis, iAtualiz });
 
     // Casa o DMC dentro da cidade pela Sigla DMC (chave estável). Se não achar por
@@ -13454,18 +13576,37 @@ async function processarPlanilhaDMCs(wb) {
   // atualizado/adicionado (passo 2) — usando sempre a referência já em mãos, nunca
   // buscando de novo em S.cidades (mesmo motivo explicado acima).
   for (const c of cidadesCriadas) cidadesAlteradas.set(c.id, c);
+  // Cidades que já existiam: a aba Municipios só PREENCHE regional e código AS vazios
+  // (não troca o que já está no app; coordenada de cidade existente não é mexida).
+  let cidadesComplementadas = 0;
+  if (S.userDoc?.role === 'admin') {
+    for (const inf of infoMunicipios.values()) {
+      const c = achaCidadePorMunicipio(inf.nome);
+      if (!c || cidadesCriadas.includes(c)) continue;
+      let mudou = false;
+      if (inf.codigoAS && !c.codigoAS) { c.codigoAS = inf.codigoAS; mudou = true; }
+      if (inf.regional && !c.regional) { c.regional = inf.regional; mudou = true; }
+      if (mudou) { cidadesAlteradas.set(c.id, c); cidadesComplementadas++; }
+    }
+  }
+  const falhasGravacao = [];
   for (const c of cidadesAlteradas.values()) {
-    await salvarCidadeFirestore(c);
+    try { await salvarCidadeFirestore(c); }
+    catch (e) { console.warn('Falha ao gravar a cidade ' + c.id, e); falhasGravacao.push(c.nome + ' (' + c.prefixo + ')'); }
   }
   renderManage();
 
   let resumo = `✓ Importação concluída: ${atualizados} DMC(s) atualizado(s), ${adicionados} adicionado(s) (ligações, situação, macromedidor, supervisório, cód. GIS e data)`;
-  if (cidadesCriadas.length) resumo += `, ${cidadesCriadas.length} cidade(s) nova(s) criada(s) automaticamente`;
+  if (cidadesCriadas.length) resumo += `, ${cidadesCriadas.length} cidade(s) nova(s) criada(s)`;
+  if (cidadesComplementadas) resumo += `, ${cidadesComplementadas} cidade(s) com regional/código AS preenchido`;
   if (ignoradas.length) resumo += `, ${ignoradas.length} linha(s) ignorada(s)`;
   toast(resumo);
-  if (cidadesCriadas.length) {
-    toast('📍 Cidades criadas por coordenada automática: ' + cidadesCriadas.map(c=>c.nome).join(', ') + ' — confira o pino de cada uma na Gestão de Cidades');
+  const criadasAuto = cidadesCriadas.filter(c => c.coordsAutomaticas);
+  if (criadasAuto.length) {
+    toast('📍 Cidades criadas por coordenada automática: ' + criadasAuto.map(c=>c.nome).join(', ') + ' — confira o pino de cada uma na Gestão de Cidades');
   }
+  if (prefixosEmUso.length) toast('⚠️ Sigla já usada por outro município — não criado(s): ' + prefixosEmUso.join(', '));
+  if (falhasGravacao.length) toast('⚠️ Não consegui gravar: ' + falhasGravacao.join(', ') + ' — a sigla pode já estar em uso em outro setor (confira) ou falta permissão');
   if (falhasGeocodificacao.length) {
     toast('⚠️ Não encontrei coordenada para: ' + falhasGeocodificacao.join(', ') + ' — cadastre essa(s) manualmente');
   }

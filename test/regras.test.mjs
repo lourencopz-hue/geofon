@@ -307,6 +307,30 @@ await caso('setores: DIPEO Lourenço liberar recurso', S, () => setDoc(doc(db(di
 await caso('setores: DIPEO Sheila tirar recurso', S, () => setDoc(doc(db(sheila), 'setores', 'SEPEN'), { recursosHabilitados: [] }));
 await caso('setores: admin SEPEN apagar o documento', N, () => deleteDoc(doc(db(adminN), 'setores', 'SEPEN')));
 
+// ---------- CONFIGURAÇÃO DO SEPES COMO MODELO (17/12/2026) ----------
+await env.withSecurityRulesDisabled(async (ctx) => {
+  const f = ctx.firestore();
+  await setDoc(doc(f, 'tiposVazamento', 'tS'), { id: 'tS', nome: 'Ramal', servicoPadrao: 'svS', setor: 'SEPES' });
+  await setDoc(doc(f, 'servicos', 'svS'), { id: 'svS', codigo: '5110', descricao: 'Conserto', setor: 'SEPES' });
+  await setDoc(doc(f, 'geofones', 'gS'), { id: 'gS', nome: 'SeBa', setor: 'SEPES' });
+  await setDoc(doc(f, 'tiposVazamento', 'tM'), { id: 'tM', nome: 'Rede', setor: 'SEPEM' });
+});
+await caso('modelo: admin SEPEN listar tipos do SEPES', S, () => getDocs(query(collection(db(adminN), 'tiposVazamento'), where('setor', '==', 'SEPES'))));
+await caso('modelo: admin SEPEN listar serviços do SEPES', S, () => getDocs(query(collection(db(adminN), 'servicos'), where('setor', '==', 'SEPES'))));
+await caso('modelo: admin SEPEN listar geofones do SEPES', S, () => getDocs(query(collection(db(adminN), 'geofones'), where('setor', '==', 'SEPES'))));
+await caso('modelo: admin SEPEN ler tipo do SEPEM', N, () => getDoc(doc(db(adminN), 'tiposVazamento', 'tM')));
+await caso('modelo: admin SEPEN listar tipos do SEPEM', N, () => getDocs(query(collection(db(adminN), 'tiposVazamento'), where('setor', '==', 'SEPEM'))));
+await caso('modelo: admin SEPEN listar tipos sem filtro de setor', N, () => getDocs(collection(db(adminN), 'tiposVazamento')));
+await caso('modelo: pendente do SEPEN ler tipo do SEPES', N, () => getDoc(doc(env.authenticatedContext('u_semcad2', { email: 'y@gmail.com', email_verified: true }).firestore(), 'tiposVazamento', 'tS')));
+await caso('modelo: admin SEPEN copiar tipo para o SEPEN', S, () => setDoc(doc(db(adminN), 'tiposVazamento', 'SEPEN_tS'), { id: 'SEPEN_tS', nome: 'Ramal', servicoPadrao: 'SEPEN_svS', setor: 'SEPEN' }));
+await caso('modelo: admin SEPEN copiar serviço para o SEPEN', S, () => setDoc(doc(db(adminN), 'servicos', 'SEPEN_svS'), { id: 'SEPEN_svS', codigo: '5110', descricao: 'Conserto', setor: 'SEPEN' }));
+await caso('modelo: admin SEPEN copiar geofone para o SEPEN', S, () => setDoc(doc(db(adminN), 'geofones', 'SEPEN_gS'), { id: 'SEPEN_gS', nome: 'SeBa', setor: 'SEPEN' }));
+await caso('modelo: admin SEPEN editar tipo do SEPES', N, () => setDoc(doc(db(adminN), 'tiposVazamento', 'tS'), { nome: 'Outro' }, { merge: true }));
+await caso('modelo: admin SEPEN apagar geofone do SEPES', N, () => deleteDoc(doc(db(adminN), 'geofones', 'gS')));
+await caso('modelo: admin SEPEN criar serviço com setor SEPES', N, () => setDoc(doc(db(adminN), 'servicos', 'novoS'), { id: 'novoS', codigo: '1', setor: 'SEPES' }));
+await caso('modelo: técnico SEPES ler tipo do SEPES (próprio)', S, () => getDoc(doc(db(tecS), 'tiposVazamento', 'tS')));
+await caso('modelo: admin SEPES ler tipo do SEPEN', N, () => getDoc(doc(db(adminS), 'tiposVazamento', 'SEPEN_tS')));
+
 console.log(`\n${ok} casos OK, ${falhas.length} falharam`);
 falhas.forEach(f => console.log('  ✗ ' + f));
 await env.cleanup();

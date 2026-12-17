@@ -194,13 +194,16 @@ service cloud.firestore {
 
     // TIPOS DE VAZAMENTO e CÓDIGOS DE SERVIÇO: qualquer aprovado lê, só do próprio
     // setor; só admin edita, também restrito ao próprio setor (Fase 2).
+    // 17/12/2026: os do SEPES (e os geofones do SEPES) também podem ser LIDOS por qualquer
+    // aprovado de outro setor — é o modelo que o admin de um setor novo copia para o
+    // próprio setor (botão "Copiar configuração do SEPES"). Gravação não muda.
     match /tiposVazamento/{tipoId} {
-      allow read: if naoSouPendente() && (resource.data.setor == meuSetor() || souDipeo());
+      allow read: if naoSouPendente() && (resource.data.setor == meuSetor() || souDipeo() || resource.data.setor == 'SEPES');
       allow create: if souAdmin() && request.resource.data.setor == meuSetor();
       allow update, delete: if souAdmin() && resource.data.setor == meuSetor();
     }
     match /servicos/{servicoId} {
-      allow read: if naoSouPendente() && (resource.data.setor == meuSetor() || souDipeo());
+      allow read: if naoSouPendente() && (resource.data.setor == meuSetor() || souDipeo() || resource.data.setor == 'SEPES');
       allow create: if souAdmin() && request.resource.data.setor == meuSetor();
       allow update, delete: if souAdmin() && resource.data.setor == meuSetor();
     }
@@ -209,7 +212,7 @@ service cloud.firestore {
     // próprio setor; só admin cadastra/edita/remove, também restrito ao próprio setor
     // (Fase 2).
     match /geofones/{geofoneId} {
-      allow read: if naoSouPendente() && (resource.data.setor == meuSetor() || souDipeo());
+      allow read: if naoSouPendente() && (resource.data.setor == meuSetor() || souDipeo() || resource.data.setor == 'SEPES');
       allow create: if souAdmin() && request.resource.data.setor == meuSetor();
       allow update, delete: if souAdmin() && resource.data.setor == meuSetor();
     }

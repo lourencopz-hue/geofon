@@ -90,10 +90,14 @@ service cloud.firestore {
       allow read: if estouLogado() && (request.auth.uid == userId || souDipeo() || (souAdmin() && resource.data.setor == meuSetor()));
       // Fase 3 (16/12/2026): "Setor desejado" é escolha livre entre os 4 setores do app
       // (o e-mail @casan não diferencia o setor), validada depois por quem aprovar.
+      // Fase 4 (17/12/2026): cadastro NOVO só com e-mail @casan.com.br ou a conta pessoal
+      // da DIPEO — defesa dupla do bloqueio já feito no app antes de chegar aqui. Cadastro
+      // que já existia antes desta fase não passa por este "create", continua valendo.
       allow create: if estouLogado() && request.auth.uid == userId
         && request.resource.data.role == 'pendente'
         && request.resource.data.setor in ['SEPES', 'SEPEN', 'SEPEM', 'SEPEO']
-        && request.resource.data.email == request.auth.token.email;
+        && request.resource.data.email == request.auth.token.email
+        && (request.auth.token.email.lower().matches('.*@casan[.]com[.]br$') || souDipeo());
       allow update: if souDipeo()
         || (souAdmin() && resource.data.setor == meuSetor() && mantemSetor()
             && request.resource.data.role in ['pendente', 'tecnico', 'supervisor', 'admin']

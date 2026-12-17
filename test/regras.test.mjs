@@ -100,12 +100,20 @@ const novoCtx = (uid, email) => env.authenticatedContext(uid, { email, email_ver
 await caso('F3 primeiro login: criar pendente no SEPEN', S, () => setDoc(doc(novoCtx('u_n1', 'n1@casan.com.br'), 'usuarios', 'u_n1'), { ...novoDoc, email: 'n1@casan.com.br', setor: 'SEPEN' }));
 await caso('F3 primeiro login: criar pendente no SEPEM', S, () => setDoc(doc(novoCtx('u_n2', 'n2@casan.com.br'), 'usuarios', 'u_n2'), { ...novoDoc, email: 'n2@casan.com.br', setor: 'SEPEM' }));
 await caso('F3 primeiro login: criar pendente no SEPEO', S, () => setDoc(doc(novoCtx('u_n3', 'n3@casan.com.br'), 'usuarios', 'u_n3'), { ...novoDoc, email: 'n3@casan.com.br', setor: 'SEPEO' }));
-await caso('F3 primeiro login: setor inválido (SEPEX)', N, () => setDoc(doc(estranho(), 'usuarios', 'u_novo'), { ...novoDoc, setor: 'SEPEX' }));
-await caso('F3 primeiro login: sem setor', N, () => setDoc(doc(estranho(), 'usuarios', 'u_novo'), { ...novoDoc, setor: null }));
-await caso('F3 primeiro login: no SEPEN mas já como admin', N, () => setDoc(doc(estranho(), 'usuarios', 'u_novo'), { ...novoDoc, setor: 'SEPEN', role: 'admin' }));
+await caso('F3 primeiro login: setor inválido (SEPEX)', N, () => setDoc(doc(novoCtx('u_n8', 'n8@casan.com.br'), 'usuarios', 'u_n8'), { ...novoDoc, email: 'n8@casan.com.br', setor: 'SEPEX' }));
+await caso('F3 primeiro login: sem setor', N, () => setDoc(doc(novoCtx('u_n8', 'n8@casan.com.br'), 'usuarios', 'u_n8'), { ...novoDoc, email: 'n8@casan.com.br', setor: null }));
+await caso('F3 primeiro login: no SEPEN mas já como admin', N, () => setDoc(doc(novoCtx('u_n8', 'n8@casan.com.br'), 'usuarios', 'u_n8'), { ...novoDoc, email: 'n8@casan.com.br', setor: 'SEPEN', role: 'admin' }));
 await caso('primeiro login: criar com e-mail de outro', N, () => setDoc(doc(estranho(), 'usuarios', 'u_novo'), { ...novoDoc, email: 'lourencopz@gmail.com' }));
 await caso('primeiro login: criar doc de outra pessoa', N, () => setDoc(doc(estranho(), 'usuarios', 'u_outro'), novoDoc));
-await caso('primeiro login: criar como pendente (normal)', S, () => setDoc(doc(estranho(), 'usuarios', 'u_novo'), novoDoc));
+// Fase 4 (17/12/2026): cadastro NOVO só com e-mail @casan.com.br ou a conta pessoal da
+// DIPEO. `estranho()` usa novo@gmail.com de propósito (testava o fluxo antes da Fase 4) —
+// agora esse mesmo cadastro passa a ser NEGADO; o "normal" vira o de e-mail @casan.
+await caso('F4 primeiro login: criar pendente com e-mail fora de @casan (antes era permitido)', N, () => setDoc(doc(estranho(), 'usuarios', 'u_novo'), novoDoc));
+await caso('F4 primeiro login: criar pendente com @casan.com.br (normal)', S, () => setDoc(doc(novoCtx('u_n4', 'n4@casan.com.br'), 'usuarios', 'u_n4'), { ...novoDoc, email: 'n4@casan.com.br' }));
+await caso('F4 primeiro login: @CASAN.COM.BR maiúsculo também vale', S, () => setDoc(doc(novoCtx('u_n5', 'N5@CASAN.COM.BR'), 'usuarios', 'u_n5'), { ...novoDoc, email: 'N5@CASAN.COM.BR' }));
+await caso('F4 primeiro login: conta pessoal da DIPEO pode criar cadastro novo', S, () => setDoc(doc(novoCtx('u_dipeo_novo', 'lourencopz@gmail.com'), 'usuarios', 'u_dipeo_novo'), { ...novoDoc, email: 'lourencopz@gmail.com' }));
+await caso('F4 primeiro login: outro domínio qualquer continua negado', N, () => setDoc(doc(novoCtx('u_n6', 'fulano@hotmail.com'), 'usuarios', 'u_n6'), { ...novoDoc, email: 'fulano@hotmail.com' }));
+await caso('F4 primeiro login: domínio parecido mas falso (casan.com.br.evil.com) negado', N, () => setDoc(doc(novoCtx('u_n7', 'fulano@casan.com.br.evil.com'), 'usuarios', 'u_n7'), { ...novoDoc, email: 'fulano@casan.com.br.evil.com' }));
 await caso('pendente: se promover a admin', N, () => setDoc(doc(db(pend), 'usuarios', pend.uid), { role: 'admin' }, { merge: true }));
 await caso('técnico: se promover a admin', N, () => setDoc(doc(db(tecS), 'usuarios', tecS.uid), { role: 'admin' }, { merge: true }));
 await caso('técnico: mudar o próprio setor', N, () => setDoc(doc(db(tecS), 'usuarios', tecS.uid), { setor: 'SEPEN' }, { merge: true }));

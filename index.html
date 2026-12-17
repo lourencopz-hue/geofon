@@ -2686,11 +2686,22 @@ window.addEventListener('firebase-ready', () => {
       return;
     }
     S.user = { uid:user.uid, nome:user.displayName||user.email, email:user.email, foto:user.photoURL };
-    document.getElementById('login-screen').classList.add('hidden');
 
     // Buscar (ou criar) documento do usuário em /usuarios/{uid}
     const userRef = window.FB.doc(window.FB.db, 'usuarios', user.uid);
     let snap = await window.FB.getDoc(userRef);
+
+    // Fase 4 (17/12/2026): e-mail fora de @casan.com.br não cria cadastro novo — barrado
+    // aqui, antes de qualquer tela, e também nas regras do banco (defesa dupla). Quem já
+    // tinha cadastro (snap existe) não é afetado, mesmo com e-mail de outro domínio.
+    if (!snap.exists() && emailForaDominio(user.email)) {
+      document.getElementById('login-status').textContent =
+        'Este aplicativo é restrito a contas @casan.com.br. Você entrou com ' + user.email + ' — tente com outra conta.';
+      await window.FB.signOut(window.FB.auth);
+      return;
+    }
+
+    document.getElementById('login-screen').classList.add('hidden');
     if (!snap.exists()) {
       // Primeiro login (Fase 3, 16/12/2026): pergunta o setor desejado — escolha livre,
       // validada depois por quem aprovar o cadastro — e cria sempre como pendente, um
@@ -2872,6 +2883,17 @@ const EMAILS_DIPEO = ['lourencopz@gmail.com', 'skusterko@casan.com.br'];
 // Códigos dos 4 setores isolados do app — usado no seletor da DIPEO e na tela de
 // "Setor desejado" do cadastro novo (Fase 3).
 const SETORES_APP = ['SEPES', 'SEPEN', 'SEPEM', 'SEPEO'];
+
+// Fase 4 (17/12/2026): só contas @casan.com.br (ou a da DIPEO) podem criar um cadastro
+// NOVO — login com outro domínio é bloqueado na hora (ver onAuthStateChanged). Quem já
+// tinha cadastro aprovado antes desta fase continua valendo normalmente, mesmo fora do
+// domínio (nunca tranca ninguém que já usava o app) — só fica marcado na tela Usuários
+// (renderUsuariosPanel) para o admin/DIPEO validar quando quiser.
+function emailForaDominio(email) {
+  const e = String(email || '').toLowerCase().trim();
+  if (!e) return false;
+  return !e.endsWith('@casan.com.br') && !EMAILS_DIPEO.some(d => d.toLowerCase() === e);
+}
 
 // ================================================================
 // SINCRONIZAÇÃO EM TEMPO REAL COM FIRESTORE
@@ -4098,6 +4120,7 @@ function renderUsuariosPanel() {
   if (resumoEl) {
     const cont = { pendente:0, tecnico:0, supervisor:0, admin:0 };
     lista.forEach(u => { if (cont[u.role] !== undefined) cont[u.role]++; });
+    const foraDominio = lista.filter(u => emailForaDominio(u.email)).length;
     const chip = (role, rotulo) => {
       const ativo = S._usuariosFiltroRole === role;
       return '<button class="role-badge ' + role + '" onclick="filtrarUsuariosRole(\'' + role + '\')" title="' + (ativo ? 'Mostrar todos' : 'Mostrar só ' + rotulo.toLowerCase()) + '"' +
@@ -4105,7 +4128,8 @@ function renderUsuariosPanel() {
         '<b>' + cont[role] + '</b> ' + rotulo + '</button>';
     };
     resumoEl.innerHTML = chip('pendente', 'Pendentes') + chip('tecnico', 'Técnicos') + chip('supervisor', 'Supervisores') + chip('admin', 'Admins') +
-      '<span style="font-size:11px;color:var(--text3);align-self:center;margin-left:2px">' + lista.length + ' no total</span>';
+      '<span style="font-size:11px;color:var(--text3);align-self:center;margin-left:2px">' + lista.length + ' no total</span>' +
+      (foraDominio ? '<span style="font-size:11px;color:var(--amber-d,#8A5A00);align-self:center;margin-left:6px" title="E-mail fora de @casan.com.br — cadastro de antes da Fase 4, validar manualmente"><i class="ti ti-alert-triangle"></i> ' + foraDominio + ' fora do domínio</span>' : '');
   }
 
   const busca = textoBusca(S._usuariosBusca);
@@ -4169,7 +4193,8 @@ function renderUsuariosPanel() {
       return '<tr' + (u.role === 'pendente' ? ' style="background:var(--amber-l)"' : '') + '>' +
         '<td style="' + td + '"><div style="display:flex;align-items:center;gap:7px;min-width:0">' + avatar +
           '<span style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px" title="' + escHtml(u.nome || '') + '">' + escHtml(u.nome || '(sem nome)') + '</span></div></td>' +
-        '<td style="' + td + ';color:var(--text2);white-space:nowrap">' + escHtml(u.email || '') + '</td>' +
+        '<td style="' + td + ';color:var(--text2);white-space:nowrap">' + escHtml(u.email || '') +
+          (emailForaDominio(u.email) ? ' <i class="ti ti-alert-triangle" style="color:var(--amber-d,#8A5A00)" title="E-mail fora de @casan.com.br — validar manualmente"></i>' : '') + '</td>' +
         '<td style="' + td + '">' + roleSel + '</td>' +
         '<td style="' + td + '">' + equipeSel + '</td>' +
         '<td style="' + td + '">' + escopo + '</td>' +

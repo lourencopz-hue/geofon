@@ -183,6 +183,21 @@ html,body{height:100%;overflow:hidden;background:var(--bg2)}
 .badge.teal{background:var(--teal-l);color:var(--teal)}
 .badge.amber{background:var(--amber-l);color:var(--amber)}
 
+.meta-box{margin-bottom:12px}
+.meta-box summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--text);padding:4px 0;list-style:revert}
+.meta-lista{max-height:300px;overflow-y:auto;margin-top:6px}
+.meta-row{display:grid;grid-template-columns:150px 1fr 54px 128px 24px;align-items:center;gap:8px;padding:5px 4px;border-bottom:1px solid var(--border);font-size:12px}
+.meta-row .nome{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meta-bar{position:relative;height:14px;background:var(--bg2);border-radius:7px;overflow:visible}
+.meta-bar .fill{position:absolute;left:0;top:0;bottom:0;border-radius:7px}
+.meta-bar .alvo{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--text)}
+.meta-bar .ritmo{position:absolute;top:-2px;bottom:-2px;width:0;border-left:2px dashed var(--text3)}
+.meta-row .pct{font-weight:700;text-align:right}
+.meta-row .st{font-size:10.5px}
+.meta-det{grid-column:1/-1;font-size:10.5px;color:var(--text2);padding:0 0 3px 0;margin-top:-3px}
+.meta-edit{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;background:var(--bg2);padding:8px;border-radius:var(--radius);margin:2px 0 6px}
+.meta-edit label{font-size:10.5px;color:var(--text2);display:flex;flex-direction:column;gap:2px}
+.meta-edit input{width:110px;padding:4px 6px;font-size:12px;border:1px solid var(--border);border-radius:6px}
 /* STATS */
 .stats-row{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:12px 14px}
 .stat-card{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);padding:12px;text-align:center}
@@ -496,6 +511,14 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
         <input type="text" id="camp-f-busca" placeholder="Buscar nome, DMC, técnico..." oninput="renderCampanhasProgramadasDesktop()" style="flex:1;min-width:140px">
       </div>
       <div id="camp-indicadores" class="camp-ind"></div>
+      <details class="meta-box card" id="meta-box" open>
+        <summary>Meta anual — ligações pesquisadas <select id="meta-ano" onclick="event.stopPropagation()" onchange="renderMetaCidades()" style="margin-left:6px;font-size:11.5px;padding:2px 6px;border:1px solid var(--border);border-radius:6px"></select></summary>
+        <div style="font-size:10.5px;color:var(--text2);margin:4px 0 2px;line-height:1.5">
+          Ligações pesquisadas = km geofonados × ligações por km de rede (do DMC quando ele tem ligações e extensão; senão, da cidade), limitado às ligações de cada DMC.
+          Inclui os reforços (a mesma rua duas vezes conta duas vezes). <b>│</b> = meta · <span style="border-left:2px dashed var(--text3);padding-left:3px">ritmo esperado até hoje</span>.
+        </div>
+        <div id="meta-lista" class="meta-lista"></div>
+      </details>
       <div class="camp-tabs">
         <button class="toggle-btn active" id="camp-tab-programadas" onclick="trocarAbaCampanhas('programadas')">Programadas</button>
         <button class="toggle-btn" id="camp-tab-andamento" onclick="trocarAbaCampanhas('andamento')">Em andamento</button>
@@ -3112,6 +3135,8 @@ function iniciarSincronizacaoFirestore() {
     populateSelects();
     renderConfigCidades();
     agendarRedesenhoLeaks();
+    const painelCamp = document.getElementById('campanhas-pc');
+    if (painelCamp && painelCamp.style.display !== 'none') renderMetaCidades();
   });
 
   // Equipes
@@ -5483,6 +5508,7 @@ function renderCampanhasProgramadasDesktop() {
   else if (aba === 'programadas') lista.sort((a,b) => (a.c.dataPrevista || '9999') < (b.c.dataPrevista || '9999') ? -1 : (a.c.dataPrevista || '9999') > (b.c.dataPrevista || '9999') ? 1 : (msDoCampo(a.c.criadoEm)||0) - (msDoCampo(b.c.criadoEm)||0));
   else lista.sort((a,b) => (b.m.algumaAtiva - a.m.algumaAtiva) || ((b.m.fimMs||0) - (a.m.fimMs||0)));
 
+  renderMetaCidades();
   const vazio = { programadas: 'Nenhuma campanha programada aguardando.', andamento: 'Nenhuma campanha em andamento.', executadas: 'Nenhuma campanha executada neste período.' }[aba];
   if (!lista.length) { el.innerHTML = `<p style="font-size:12px;color:var(--text2);text-align:center;padding:20px">${vazio}</p>`; return; }
   el.innerHTML = lista.map(it => cartaoCampanhaDesktop(it, hoje)).join('');
@@ -5542,6 +5568,147 @@ function cartaoCampanhaDesktop(it, hoje) {
     ${metricas}
     ${botoes.length ? `<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">${botoes.join('')}</div>` : ''}
   </div>`;
+}
+
+// ================================================================
+// META ANUAL — LIGAÇÕES PESQUISADAS POR CIDADE (2026-12-17)
+// Meta padrão 50% ao ano (decisão do Lourenço). Ligações do município por ano e km de
+// rede informado ficam em c.metaGeofon; km de rede usado = o maior entre o calculado
+// (soma da extensão dos DMCs) e o informado.
+// ================================================================
+const META_GEOFON_PADRAO = 50;
+function metaGeofonDaCidade(c) { return (c && c.metaGeofon) || {}; }
+function ligacoesCidadeNoAno(c, ano) {
+  const mg = metaGeofonDaCidade(c), tab = mg.ligacoes || {};
+  if (tab[ano] > 0) return { lig: Number(tab[ano]), fonte: 'informado', anoRef: ano };
+  const anteriores = Object.keys(tab).filter(a => a < String(ano) && tab[a] > 0).sort();
+  if (anteriores.length) { const a = anteriores[anteriores.length - 1]; return { lig: Number(tab[a]), fonte: 'ano ' + a, anoRef: a }; }
+  const soma = (c.dmcs || []).reduce((t, d) => t + (Number(d.ligacoes) > 0 ? Number(d.ligacoes) : 0), 0);
+  return soma > 0 ? { lig: soma, fonte: 'soma DMCs', parcial: true } : { lig: 0, fonte: 'sem dado', parcial: true };
+}
+function kmRedeCidade(c) {
+  const calc = (c.dmcs || []).reduce((t, d) => t + (Number(d.extensaoRede) > 0 ? Number(d.extensaoRede) : 0), 0) / 1000;
+  const inf = Number(metaGeofonDaCidade(c).kmRedeInformado) || 0;
+  return { km: Math.max(calc, inf), calc, inf, fonte: inf > calc ? 'informado' : (calc > 0 ? 'calculado' : 'sem dado') };
+}
+function calcMetaCidade(c, ano) {
+  const L = ligacoesCidadeNoAno(c, ano), R = kmRedeCidade(c);
+  const meta = Number(metaGeofonDaCidade(c).meta) || META_GEOFON_PADRAO;
+  const densCid = L.lig > 0 && R.km > 0 ? L.lig / R.km : null;
+  const ini = new Date(ano, 0, 1).getTime(), fim = new Date(ano + 1, 0, 1).getTime();
+  const porDMC = new Map(); let kmResto = 0, km = 0;
+  Object.values(S.campanhasTodas || {}).forEach(e => {
+    if (e.programada || e.cidade !== c.id) return;
+    const t = msDoCampo(e.iniciadoEm); if (!t || t < ini || t >= fim) return;
+    const k = distanciaCampanhaM(e) / 1000; if (!(k > 0)) return;
+    km += k;
+    const d = e.dmc ? dmcObjPorNome(c.id, e.dmc) : null;
+    if (d && Number(d.ligacoes) > 0 && Number(d.extensaoRede) > 0) {
+      const ch = d.nome; const o = porDMC.get(ch) || { d, km: 0 }; o.km += k; porDMC.set(ch, o);
+    } else kmResto += k;
+  });
+  let unid = 0;
+  porDMC.forEach(({ d, km: kd }) => { unid += Math.min(kd * Number(d.ligacoes) / (Number(d.extensaoRede) / 1000), Number(d.ligacoes)); });
+  if (densCid) unid += kmResto * densCid;
+  if (L.lig > 0) unid = Math.min(unid, L.lig);
+  const semDens = kmResto > 0 && !densCid;
+  const pct = L.lig > 0 ? unid / L.lig * 100 : null;
+  return { L, R, meta, densCid, km, kmResto, unid: Math.round(unid), pct, semDens };
+}
+function ritmoEsperadoPct(ano, meta) {
+  const agora = new Date(), a = agora.getFullYear();
+  if (ano < a) return meta;
+  if (ano > a) return 0;
+  const ini = new Date(ano, 0, 1), fim = new Date(ano + 1, 0, 1);
+  return meta * (agora - ini) / (fim - ini);
+}
+S._metaEditando = null;
+function renderMetaCidades() {
+  const el = document.getElementById('meta-lista');
+  if (!el) return;
+  const selAno = document.getElementById('meta-ano');
+  const anoAtual = new Date().getFullYear();
+  if (selAno && !selAno.options.length) {
+    selAno.innerHTML = [anoAtual + 1, anoAtual, anoAtual - 1].map(a => `<option value="${a}"${a === anoAtual ? ' selected' : ''}>${a}</option>`).join('');
+  }
+  const ano = Number(selAno?.value) || anoAtual;
+  const fCid = document.getElementById('camp-f-cidade')?.value || '';
+  const souAdm = S.userDoc?.role === 'admin';
+  const cidades = (S.cidades || []).filter(c => !fCid || c.id === fCid).slice().sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
+  if (!cidades.length) { el.innerHTML = '<p style="font-size:11.5px;color:var(--text2);padding:8px">Nenhuma cidade.</p>'; return; }
+  let totUnid = 0, totLig = 0, totKm = 0;
+  const fmt = n => Math.round(n).toLocaleString('pt-BR');
+  const linhas = cidades.map(c => {
+    const r = calcMetaCidade(c, ano);
+    const ritmo = ritmoEsperadoPct(ano, r.meta);
+    if (r.L.lig > 0) { totUnid += r.unid; totLig += r.L.lig; }
+    totKm += r.km;
+    let cor = 'var(--gray)', st = '<span style="color:var(--text3)">sem ligações</span>';
+    if (r.pct != null) {
+      if (r.pct >= r.meta) { cor = 'var(--teal)'; st = '<span style="color:var(--teal)">✓ meta atingida</span>'; }
+      else if (r.pct >= ritmo) { cor = 'var(--blue)'; st = '<span style="color:var(--blue)">no ritmo</span>'; }
+      else { cor = 'var(--amber)'; st = `<span style="color:var(--amber)">abaixo do ritmo</span>`; }
+    }
+    const larg = r.pct == null ? 0 : Math.min(100, r.pct);
+    const avisos = [];
+    if (r.L.parcial) avisos.push(r.L.lig > 0 ? 'ligações = soma dos DMCs (informe o total do município)' : 'informe as ligações do município');
+    else if (r.L.fonte !== 'informado') avisos.push('ligações do ' + r.L.fonte);
+    if (r.R.fonte === 'sem dado') avisos.push('sem km de rede');
+    if (r.semDens) avisos.push(fmtKm(r.kmResto) + ' sem densidade (não contados)');
+    const det = `${fmt(r.unid)} de ${r.L.lig > 0 ? fmt(r.L.lig) : '—'} lig. · ${fmtKm(r.km)} geofonados · rede ${r.R.km > 0 ? fmtNum(r.R.km, 1) + ' km' : '—'}${r.densCid ? ' · ' + fmtNum(r.densCid, 0) + ' lig/km' : ''}`
+      + (avisos.length ? ` · <span style="color:var(--amber)">${escHtml(avisos.join(' · '))}</span>` : '');
+    const mg = metaGeofonDaCidade(c);
+    const edit = S._metaEditando === c.id ? `<div class="meta-edit">
+        <label>Ligações em ${ano}<input type="number" min="0" id="meta-ed-lig" value="${(mg.ligacoes || {})[ano] || ''}" placeholder="${r.L.lig || ''}"></label>
+        <label>Km de rede (informado)<input type="number" min="0" step="0.1" id="meta-ed-km" value="${mg.kmRedeInformado || ''}" placeholder="calc. ${fmtNum(r.R.calc, 1)}"></label>
+        <label>Meta (% ao ano)<input type="number" min="1" max="100" id="meta-ed-meta" value="${mg.meta || META_GEOFON_PADRAO}"></label>
+        <button class="btn primary sm" onclick="salvarMetaCidade('${c.id}', ${ano})"><i class="ti ti-device-floppy"></i> Salvar</button>
+        <button class="btn sm" onclick="S._metaEditando=null;renderMetaCidades()">Cancelar</button>
+        <span style="font-size:10.5px;color:var(--text2);flex-basis:100%">Km de rede usado = o maior entre o calculado pelos DMCs (${fmtNum(r.R.calc, 1)} km) e o informado.</span>
+      </div>` : '';
+    return `<div class="meta-row">
+      <span class="nome" title="${escHtml(c.nome)}">${escHtml(c.nome)}</span>
+      <div class="meta-bar" title="${r.pct == null ? 'Sem ligações cadastradas' : fmtNum(r.pct, 1) + '% — ritmo esperado ' + fmtNum(ritmo, 0) + '%'}">
+        <div class="fill" style="width:${larg}%;background:${cor}"></div>
+        ${ritmo > 0 && ritmo < r.meta ? `<div class="ritmo" style="left:${Math.min(100, ritmo)}%"></div>` : ''}
+        <div class="alvo" style="left:${Math.min(100, r.meta)}%"></div>
+      </div>
+      <span class="pct">${r.pct == null ? '—' : fmtNum(r.pct, 0) + '%'}</span>
+      <span class="st">${st}</span>
+      ${souAdm ? `<button class="btn sm" style="padding:2px 4px" title="Ligações, km de rede e meta" onclick="S._metaEditando='${c.id}';renderMetaCidades()"><i class="ti ti-pencil"></i></button>` : '<span></span>'}
+      <div class="meta-det">${det}</div>
+      ${edit}
+    </div>`;
+  });
+  const pctTot = totLig > 0 ? totUnid / totLig * 100 : null;
+  const metaTot = META_GEOFON_PADRAO, ritmoTot = ritmoEsperadoPct(ano, metaTot);
+  const corTot = pctTot == null ? 'var(--gray)' : pctTot >= metaTot ? 'var(--teal)' : pctTot >= ritmoTot ? 'var(--blue)' : 'var(--amber)';
+  const total = cidades.length > 1 ? `<div class="meta-row" style="background:var(--bg2);border-radius:var(--radius);border-bottom:none;margin-bottom:4px">
+      <span class="nome">Total do setor</span>
+      <div class="meta-bar"><div class="fill" style="width:${pctTot == null ? 0 : Math.min(100, pctTot)}%;background:${corTot}"></div>
+        ${ritmoTot > 0 && ritmoTot < metaTot ? `<div class="ritmo" style="left:${ritmoTot}%"></div>` : ''}<div class="alvo" style="left:${metaTot}%"></div></div>
+      <span class="pct">${pctTot == null ? '—' : fmtNum(pctTot, 0) + '%'}</span>
+      <span class="st" style="color:var(--text2)">${fmt(totUnid)} de ${fmt(totLig)} lig.</span><span></span>
+      <div class="meta-det">${fmtKm(totKm)} geofonados em ${ano} · ritmo esperado hoje: ${fmtNum(ritmoTot, 0)}%</div>
+    </div>` : '';
+  el.innerHTML = total + linhas.join('');
+}
+async function salvarMetaCidade(cid, ano) {
+  if (S.userDoc?.role !== 'admin') { toast('🔒 Só o administrador altera esses dados'); return; }
+  const c = S.cidades.find(x => x.id === cid); if (!c) return;
+  const lig = Number(document.getElementById('meta-ed-lig').value) || 0;
+  const km = Number(String(document.getElementById('meta-ed-km').value).replace(',', '.')) || 0;
+  const meta = Math.min(100, Math.max(1, Number(document.getElementById('meta-ed-meta').value) || META_GEOFON_PADRAO));
+  const mg = JSON.parse(JSON.stringify(metaGeofonDaCidade(c)));
+  mg.ligacoes = mg.ligacoes || {};
+  if (lig > 0) mg.ligacoes[String(ano)] = lig; else delete mg.ligacoes[String(ano)];
+  mg.kmRedeInformado = km > 0 ? km : null;
+  mg.meta = meta;
+  try {
+    await window.FB.setDoc(window.FB.doc(window.FB.db, 'cidades', cid), { metaGeofon: mg }, { merge: true });
+    c.metaGeofon = mg; S._metaEditando = null; renderMetaCidades();
+    toast('✓ ' + c.nome + ': dados da meta salvos');
+  } catch (e) { console.error(e); toast('Erro ao salvar: ' + (e.message || e)); }
 }
 
 async function reprogramarCampanha(id, novaData) {

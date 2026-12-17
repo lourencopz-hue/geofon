@@ -686,6 +686,7 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
         <div class="legend-item"><div class="legend-dot" style="background:#E24B4A"></div>Alta</div>
         <div class="legend-item"><div class="legend-dot" style="background:#EF9F27"></div>Média</div>
         <div class="legend-item"><div class="legend-dot" style="background:#639922"></div>Baixa</div>
+        <div class="legend-item"><div class="legend-dot" style="background:#C8CCD1;border:1px solid #aeb3b9"></div>Consertado</div>
       </div>
     </div>
   </div>
@@ -920,6 +921,21 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
         <option value="media">Média</option>
         <option value="baixa">Baixa</option>
       </select>
+      <select style="font-size:12px;padding:5px 8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)" id="pc-per" onchange="mudarPeriodoMapa(this.value,'pc')" title="Mostrar só os vazamentos registrados no período">
+        <option value="">Todo o período</option>
+        <option value="7d">Últimos 7 dias</option>
+        <option value="15d">Últimos 15 dias</option>
+        <option value="30d">Últimos 30 dias</option>
+        <option value="60d">Últimos 60 dias</option>
+        <option value="3m">Últimos 3 meses</option>
+        <option value="6m">Últimos 6 meses</option>
+        <option value="12m">Últimos 12 meses</option>
+        <option value="pers">Outro período…</option>
+      </select>
+      <span id="pc-per-pers" style="display:none;align-items:center;gap:4px;font-size:12px;color:var(--text2)">Últimos
+        <input type="number" id="pc-per-n" min="1" max="3650" value="30" inputmode="numeric" oninput="mudarPeriodoMapaPers('pc')" style="width:58px;font-size:12px;padding:5px 8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)">
+        <select id="pc-per-un" onchange="mudarPeriodoMapaPers('pc')" style="font-size:12px;padding:5px 8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)"><option value="dias">dias</option><option value="meses">meses</option></select>
+      </span>
       <button class="btn sm primary" onclick="refreshPCMap()"><i class="ti ti-refresh"></i>Atualizar</button>
       <div style="width:1px;background:var(--border);margin:0 2px"></div>
       <button class="btn sm" onclick="openDMCPanel()" style="position:relative"><i class="ti ti-hexagon" style="color:var(--blue)"></i>DMC<span id="dmc-pendentes-badge-desktop" class="dmc-pendentes-badge hidden" style="position:absolute;top:-5px;right:-5px;background:var(--amber);color:#fff;border-radius:50%;width:16px;height:16px;font-size:9px;display:flex;align-items:center;justify-content:center;font-weight:700"></span></button>
@@ -934,6 +950,7 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
             <div class="legend-item"><div class="legend-dot" style="background:#E24B4A"></div>Alta</div>
             <div class="legend-item"><div class="legend-dot" style="background:#EF9F27"></div>Média</div>
             <div class="legend-item"><div class="legend-dot" style="background:#639922"></div>Baixa</div>
+        <div class="legend-item"><div class="legend-dot" style="background:#C8CCD1;border:1px solid #aeb3b9"></div>Consertado</div>
           </div>
         </div>
       </div>
@@ -1968,6 +1985,24 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
       </label>
     </div>
 
+    <div style="font-size:10.5px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.4px;margin:14px 0 6px">Período dos vazamentos</div>
+    <p style="font-size:11px;color:var(--text2);margin-bottom:8px;line-height:1.5">Vale junto com a opção acima: aparecem só os vazamentos registrados no período escolhido. Os pontos que você marcou nas últimas 12 h continuam sempre aparecendo.</p>
+    <select id="fld-per" onchange="mudarPeriodoMapa(this.value,'fld')" style="width:100%;margin-bottom:8px;font-size:12px;padding:5px 8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)">
+      <option value="">Todo o período</option>
+        <option value="7d">Últimos 7 dias</option>
+        <option value="15d">Últimos 15 dias</option>
+        <option value="30d">Últimos 30 dias</option>
+        <option value="60d">Últimos 60 dias</option>
+        <option value="3m">Últimos 3 meses</option>
+        <option value="6m">Últimos 6 meses</option>
+        <option value="12m">Últimos 12 meses</option>
+        <option value="pers">Outro período…</option>
+    </select>
+    <div id="fld-per-pers" style="display:none;align-items:center;gap:6px;font-size:12px;color:var(--text2);margin-bottom:8px">Últimos
+      <input type="number" id="fld-per-n" min="1" max="3650" value="30" inputmode="numeric" oninput="mudarPeriodoMapaPers('fld')" style="width:70px;font-size:12px;padding:5px 8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)">
+      <select id="fld-per-un" onchange="mudarPeriodoMapaPers('fld')" style="font-size:12px;padding:5px 8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)"><option value="dias">dias</option><option value="meses">meses</option></select>
+    </div>
+
     <button class="btn btn-block" onclick="closeModal('modal-mais-opcoes')" style="margin-top:8px;justify-content:center">Fechar</button>
   </div>
 </div>
@@ -2554,6 +2589,105 @@ function mudarModoExibicaoLeaksField(modo) {
 function sincronizarRadioModoLeaksField() {
   const el = document.querySelector('input[name="modo-leaks-field"][value="' + S._modoLeaksField + '"]');
   if (el) el.checked = true;
+  atualizarUIPeriodoMapa();
+}
+
+// ----------------------------------------------------------------
+// Período dos vazamentos nos mapas (desktop e campo) — 2026-12-17.
+// Filtro no TEMPO, além do que já existia no espaço (Pontos/Calor/Ambos/Nenhum no desktop;
+// Nenhum/Próximos/Todos em campo). valor: '' = todo o período | '7d' '15d' '30d' '60d'
+// (dias) | '3m' '6m' '12m' (meses) | 'pers' = outro período (n + un: 'dias' | 'meses').
+// Padrão = todo o período (nada muda até alguém escolher). Preferência local por aparelho.
+// ----------------------------------------------------------------
+S.periodoMapa = { valor: '', n: 30, un: 'dias' };
+try {
+  const salvo = JSON.parse(localStorage.getItem('periodoMapa') || 'null');
+  if (salvo && typeof salvo === 'object') {
+    S.periodoMapa = {
+      valor: /^(\d+[dm]|pers)?$/.test(salvo.valor || '') ? (salvo.valor || '') : '',
+      n: Number(salvo.n) >= 1 ? Math.floor(Number(salvo.n)) : 30,
+      un: salvo.un === 'meses' ? 'meses' : 'dias'
+    };
+  }
+} catch (e) {}
+
+// Data (meia-noite) a partir da qual os vazamentos aparecem; null = sem limite.
+function limitePeriodoMapa() {
+  const p = S.periodoMapa;
+  if (!p || !p.valor) return null;
+  let n, un;
+  if (p.valor === 'pers') { n = Math.floor(Number(p.n)); un = p.un; }
+  else {
+    const m = /^(\d+)([dm])$/.exec(p.valor);
+    if (!m) return null;
+    n = Number(m[1]); un = m[2] === 'm' ? 'meses' : 'dias';
+  }
+  if (!(n >= 1)) return null;
+  n = Math.min(n, un === 'meses' ? 120 : 3650);
+  const lim = new Date(); lim.setHours(0, 0, 0, 0);
+  if (un === 'meses') {
+    // Subtrai meses de calendário sem "estourar" o dia (31/03 − 1 mês = 28/02, não 03/03).
+    const dia = lim.getDate();
+    lim.setDate(1);
+    lim.setMonth(lim.getMonth() - n);
+    lim.setDate(Math.min(dia, new Date(lim.getFullYear(), lim.getMonth() + 1, 0).getDate()));
+  } else {
+    lim.setDate(lim.getDate() - n);
+  }
+  return lim;
+}
+
+// Vazamento dentro do período? Usa a data do registro (l.data); se não tiver, a hora que o
+// servidor carimbou; sem nenhuma das duas, NÃO esconde (melhor sobrar um ponto do que sumir).
+function vazamentoNoPeriodoMapa(l, lim) {
+  if (!lim) return true;
+  let d = dataDoLeak(l);
+  if (!d) {
+    const ms = msDoCampo(l.criadoEm);
+    if (ms) d = new Date(ms);
+  }
+  if (!d) return true;
+  return d.getTime() >= lim.getTime();
+}
+
+function atualizarUIPeriodoMapa() {
+  const p = S.periodoMapa;
+  ['pc', 'fld'].forEach(pref => {
+    const sel = document.getElementById(pref + '-per');
+    if (sel) sel.value = p.valor;
+    const pers = document.getElementById(pref + '-per-pers');
+    if (pers) pers.style.display = p.valor === 'pers' ? 'inline-flex' : 'none';
+    const n = document.getElementById(pref + '-per-n');
+    if (n && document.activeElement !== n) n.value = p.n;
+    const un = document.getElementById(pref + '-per-un');
+    if (un) un.value = p.un;
+  });
+}
+
+function salvarPeriodoMapa() {
+  try { localStorage.setItem('periodoMapa', JSON.stringify(S.periodoMapa)); } catch (e) {}
+  atualizarUIPeriodoMapa();
+  if (mapField) addFieldMarkers();
+  if (mapPC) refreshPCMap();
+}
+
+function mudarPeriodoMapa(valor, origem) {
+  S.periodoMapa.valor = valor;
+  salvarPeriodoMapa();
+  if (valor === 'pers') {
+    const n = document.getElementById((origem || 'pc') + '-per-n');
+    if (n) n.focus();
+  }
+}
+
+function mudarPeriodoMapaPers(origem) {
+  const n = document.getElementById(origem + '-per-n');
+  const un = document.getElementById(origem + '-per-un');
+  const v = Math.floor(Number(n && n.value));
+  if (v >= 1) S.periodoMapa.n = v;       // campo vazio/0 enquanto digita: mantém o valor anterior
+  if (un) S.periodoMapa.un = un.value === 'meses' ? 'meses' : 'dias';
+  S.periodoMapa.valor = 'pers';
+  salvarPeriodoMapa();
 }
 function toggleVisibilidadeCampanha(campanhaId) {
   if (S._campanhasOcultasManualmente.has(campanhaId)) S._campanhasOcultasManualmente.delete(campanhaId);
@@ -5327,6 +5461,7 @@ function initFieldMap() {
 }
 
 function initPCMap() {
+  atualizarUIPeriodoMapa();
   if (mapPC) return;
   // No desktop também centralizamos na posição do usuário quando disponível (útil para
   // supervisores que acessam de campo); senão, mantém o centro padrão com zoom mais aberto.
@@ -7048,6 +7183,10 @@ function addFieldMarkers() {
   // mostrava NADA — nem o ponto recém-marcado. A equipe marcava, não via o ponto no mapa,
   // achava que não tinha salvo e marcava de novo (LGA-EQ3-VAZ016/017, duplicados). Agora,
   // em qualquer modo, os pontos que EU marquei nas últimas 12 h sempre aparecem.
+  // 2026-12-17: filtro de período (últimos X dias/meses) por cima do modo escolhido.
+  // Fica ANTES de juntar "os que eu marquei nas últimas 12 h", que sempre aparecem.
+  const limitePeriodo = limitePeriodoMapa();
+  if (limitePeriodo) leaksParaMostrar = leaksParaMostrar.filter(l => vazamentoNoPeriodoMapa(l, limitePeriodo));
   const meuUid = S.user && S.user.uid;
   if (meuUid && modo !== 'todos') {
     const desde = Date.now() - 12 * 3600 * 1000;
@@ -7071,7 +7210,9 @@ function refreshPCMap() {
   if (heatLayer) { mapPC.removeLayer(heatLayer); heatLayer = null; }
   const fc = document.getElementById('pc-fc').value;
   const fs = document.getElementById('pc-fs').value;
-  const filtered = S.leaks.filter(l => (!fc || l.cidade === fc) && (!fs || l.severidade === fs));
+  const limitePeriodo = limitePeriodoMapa(); // 2026-12-17: últimos X dias/meses
+  const filtered = S.leaks.filter(l => (!fc || l.cidade === fc) && (!fs || l.severidade === fs)
+    && vazamentoNoPeriodoMapa(l, limitePeriodo));
   if (S.pcView === 'pontos' || S.pcView === 'ambos') {
     filtered.forEach(l => { const m = makeMarker(l, 16); m.addTo(mapPC).bindPopup(popupHtml(l), { maxWidth: 340 }); pcMarkers.push(m); });
   }
@@ -7084,13 +7225,16 @@ function refreshPCMap() {
   updatePCSidebar(filtered);
 }
 
+// 2026-12-17: vazamento CONSERTADO (botão OK / "AS executada") aparece em cinza claro, para
+// mostrar que já está resolvido, e fica atrás dos pendentes quando os pontos se sobrepõem.
+const COR_CONSERTADO = '#C8CCD1';
 function makeMarker(l, size=13) {
-  const c = sevColor(l.severidade);
+  const c = l.consertado ? COR_CONSERTADO : sevColor(l.severidade);
   const icon = L.divIcon({
     html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${c};border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.4)"></div>`,
     className:'', iconSize:[size,size], iconAnchor:[size/2,size/2]
   });
-  return L.marker([l.lat, l.lng], { icon });
+  return L.marker([l.lat, l.lng], l.consertado ? { icon, zIndexOffset: -1000 } : { icon });
 }
 
 // Monta o conteúdo do popup/card de um ponto, respeitando os campos configurados em
@@ -7129,6 +7273,7 @@ function popupHtml(l) {
   }
 
   if (cfg.tipo && l.tipo) partes.push(`<div style="font-size:12.5px;font-weight:500">${escHtml(l.tipo)}</div>`);
+  if (l.consertado) partes.push(`<div style="font-size:11.5px;font-weight:700;color:#6b7280">✓ Consertado</div>`);
   if (cfg.severidade) partes.push(`<span style="color:${c};font-weight:700;font-size:11.5px">${escHtml(String(l.severidade).toUpperCase())}</span>`);
   if (cfg.dmc && l.dmc) partes.push(`<div style="font-size:11.5px;color:#555">DMC: ${escHtml(l.dmc)}</div>`);
   if (cfg.rua && l.rua) partes.push(`<div style="font-size:11.5px;color:#555">Endereço: ${escHtml(l.rua)}</div>`);
@@ -8765,6 +8910,7 @@ async function toggleConsertado(leakId) {
     return;
   }
   l.consertado = novoValor;
+  agendarRedesenhoLeaks(); // mapas (campo e desktop) mudam a cor na hora
   renderLeakList();
   renderLeakListDesktop();
   renderManage();

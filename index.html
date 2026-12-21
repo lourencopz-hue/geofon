@@ -4747,6 +4747,13 @@ async function iniciarCampanha() {
     nome = (c ? c.nome + ' - ' : '') + d;
   } else if (nomeLivre) {
     nome = nomeLivre;
+    // 2026-12-21: a campanha livre também guarda a cidade (e o DMC, se o ponto cai num),
+    // pelo GPS — sem isso ela ficava fora dos indicadores e da meta da cidade.
+    try {
+      const r = await Promise.race([detectarCidadeEDMCPorCoordenada(S.pos.lat, S.pos.lng), new Promise(res => setTimeout(() => res(null), 2500))]);
+      if (r && r.cidadeId) { cidadeId = r.cidadeId; dmc = r.dmcNome || ''; }
+    } catch (e) {}
+    if (!cidadeId) { const m = cidadeMaisProxima(S.pos.lat, S.pos.lng); if (m) cidadeId = m.id; }
   } else {
     toast('Selecione um DMC ou informe o nome da área');
     return;
@@ -4835,7 +4842,8 @@ async function efetivamenteIniciarCampanha({ nome, dmc, cidade, programadaId }) 
 // TELA DO CELULAR DURANTE A CAMPANHA (2026-12-21)
 // ================================================================
 const GAP_GPS_CAMPANHA_MS = 90 * 1000;   // sem leitura de GPS por mais que isso = interrupção
-const SALTO_MAX_INTERRUPCAO_M = 300;     // salto maior que isso depois da interrupção não conta km
+const SALTO_MAX_INTERRUPCAO_M = 300;
+const PRECISAO_MAX_CAMPANHA_M = 40;     // leitura de GPS com erro maior que isso não entra no trajeto     // salto maior que isso depois da interrupção não conta km
 let _wakeLockCampanha = null, _pedindoWakeLock = false;
 async function sincronizarWakeLock() {
   const querAcesa = !!(S.campanhaAtual && !S.campanhaAtual.pausada) && document.visibilityState === 'visible';
@@ -4924,6 +4932,8 @@ function registrarPontoNaCampanha() {
     toast('⚠️ ' + min + ' min sem GPS (tela apagada)');
   }
   if (S.campanhaAtual.pausada) return; // pausada: não acumula trajeto novo
+  // Leitura imprecisa (ex.: logo depois de voltar do bolso, sob marquise): não entra no trajeto
+  if (S.pos.acc && S.pos.acc > PRECISAO_MAX_CAMPANHA_M) return;
   const ultimo = S.campanhaAtual.pontos[S.campanhaAtual.pontos.length - 1];
   // Depois de uma interrupção: salto longo = trecho novo (não conta km nem desenha a reta);
   // salto curto conta (considera que o técnico andou por ali).
@@ -5510,6 +5520,17 @@ function execucoesDaProgramada(id, p) {
   return [...ids].map(eid => todas[eid] ? { id: eid, ...todas[eid] } : null).filter(Boolean);
 }
 // Monta os itens do painel a partir de S.campanhasTodas
+// Cidade de uma campanha: a gravada; se não tiver (campanha livre antiga), a mais próxima
+// do primeiro ponto do trajeto (só para mostrar e somar nos indicadores — não grava).
+function cidadeEfetivaCampanha(c) {
+  if (!c) return '';
+  if (c.cidade) return c.cidade;
+  if (c._cidadeEstimada !== undefined) return c._cidadeEstimada;
+  const p0 = pontosDoCampo(c)[0];
+  const m = p0 ? cidadeMaisProxima(p0[0], p0[1]) : null;
+  try { c._cidadeEstimada = m ? m.id : ''; } catch (e) {}
+  return m ? m.id : '';
+}
 function itensPainelCampanhas() {
   const todas = S.campanhasTodas || S.campanhasAtivas || {};
   const itens = [];
@@ -5531,7 +5552,7 @@ function vazamentosDasExecucoes(execs) {
     const ini = msDoCampo(e.iniciadoEm); if (!ini) return;
     const fim = msDoCampo(e.finalizadoEm) || (e.ativa ? Date.now() : (msDoCampo(e.atualizadoEm) || ini));
     (S.leaks || []).forEach(l => {
-      if (l.cidade !== e.cidade) return;
+      if (l.cidade !== cidadeEfetivaCampanha(e)) return;
       if (e.dmc && l.dmc !== e.dmc && !nomesDMCBatem(l.dmc, e.dmc)) return;
       const t = msDoCampo(l.criadoEm);
       if (t && t >= ini && t <= fim) achados.set(l.id || (l.cidade + t), l);
@@ -5570,7 +5591,7 @@ function popularFiltroCidadeCampanhas() {
   const sel = document.getElementById('camp-f-cidade');
   if (!sel) return;
   const cur = sel.value;
-  const ids = new Set(Object.values(S.campanhasTodas || {}).map(c => c.cidade).filter(Boolean));
+  const ids = new Set(Object.values(S.campanhasTodas || {}).map(c => cidadeEfetivaCampanha(c)).filter(Boolean));
   const lista = (S.cidades || []).filter(c => ids.has(c.id)).sort((a,b) => (a.nome||'').localeCompare(b.nome||''));
   sel.innerHTML = '<option value="">Todas as cidades</option>' + lista.map(c => `<option value="${escHtml(c.id)}">${escHtml(c.nome)}</option>`).join('');
   if (cur && ids.has(cur)) sel.value = cur;
@@ -5587,7 +5608,7 @@ function renderCampanhasProgramadasDesktop() {
   const hoje = hojeISO();
 
   const nomeCid = id => (S.cidades.find(c => c.id === id) || {}).nome || '';
-  let itens = itensPainelCampanhas().filter(it => !fCid || it.c.cidade === fCid);
+  let itens = itensPainelCampanhas().filter(it => !fCid || cidadeEfetivaCampanha(it.c) === fCid);
   itens.forEach(it => { it.m = metricasItemCampanha(it); });
   if (fBusca) itens = itens.filter(it => normTxt([it.c.nome, it.c.dmc, nomeCid(it.c.cidade), ...(it.m.tecnicos)].join(' ')).includes(fBusca));
 
@@ -5648,7 +5669,7 @@ function renderCampanhasProgramadasDesktop() {
 function cartaoCampanhaDesktop(it, hoje) {
   const { id, c, m } = it;
   const podeEditar = it.programada && podeProgramaBaseNoItem(c.cidade);
-  const cid = S.cidades.find(x => x.id === c.cidade);
+  const cid = S.cidades.find(x => x.id === cidadeEfetivaCampanha(c));
   // Selo de situação
   let selo;
   if (it.aba === 'programadas') {
@@ -5674,6 +5695,7 @@ function cartaoCampanhaDesktop(it, hoje) {
     linhas.push('<i class="ti ti-player-play" style="font-size:11px"></i> Executada ' + (df && df !== di ? 'de ' + di + ' a ' + df : 'em ' + di));
   }
   if (m.tecnicos.length) linhas.push('<i class="ti ti-user" style="font-size:11px"></i> ' + escHtml(m.tecnicos.join(', ')));
+  if (!c.cidade && cid) linhas.push('<span style="color:var(--text3)">cidade estimada pelo trajeto</span>');
 
   const metricas = (it.execs.length && m.iniMs) ? `<div class="camp-met">
       <div><b>${fmtKm(m.km)}</b>percorridos</div>
@@ -5685,6 +5707,8 @@ function cartaoCampanhaDesktop(it, hoje) {
 
   const botoes = [];
   if (it.execs.some(e => pontosDoCampo(e).length >= 2)) botoes.push(`<button class="btn sm" onclick="verCampanhaNoMapa('${id}')"><i class="ti ti-map-2"></i> Ver no mapa</button>`);
+  const podeExcluirLivre = !it.programada && (c.usuarioUid === S.user?.uid || podeProgramaBaseNoItem(cidadeEfetivaCampanha(c)));
+  if (podeExcluirLivre) botoes.push(`<button class="btn danger sm" onclick="excluirCampanhaLivre('${id}')"><i class="ti ti-trash"></i> Excluir</button>`);
   if (podeEditar) {
     if (c.status !== 'concluida') botoes.push(`<button class="btn success sm" onclick="marcarCampanhaProgramadaConcluida('${id}')"><i class="ti ti-check"></i> Marcar concluída</button>`);
     else botoes.push(`<button class="btn sm" onclick="reabrirCampanhaProgramada('${id}')"><i class="ti ti-arrow-back-up"></i> Reabrir</button>`);
@@ -5729,7 +5753,7 @@ function calcMetaCidade(c, ano) {
   const ini = new Date(ano, 0, 1).getTime(), fim = new Date(ano + 1, 0, 1).getTime();
   const porDMC = new Map(); let kmResto = 0, km = 0;
   Object.values(S.campanhasTodas || {}).forEach(e => {
-    if (e.programada || e.cidade !== c.id) return;
+    if (e.programada || cidadeEfetivaCampanha(e) !== c.id) return;
     const t = msDoCampo(e.iniciadoEm); if (!t || t < ini || t >= fim) return;
     const k = distanciaCampanhaM(e) / 1000; if (!(k > 0)) return;
     km += k;
@@ -5840,6 +5864,22 @@ async function salvarMetaCidade(cid, ano) {
     c.metaGeofon = mg; S._metaEditando = null; renderMetaCidades();
     toast('✓ ' + c.nome + ': dados da meta salvos');
   } catch (e) { console.error(e); toast('Erro ao salvar: ' + (e.message || e)); }
+}
+
+// Exclui (esconde) uma campanha livre: marca removida:true — some das listas, mapas,
+// relatórios e indicadores, mas fica guardada no banco (auditoria).
+async function excluirCampanhaLivre(id) {
+  const c = (S.campanhasTodas || {})[id] || S.campanhasAtivas[id];
+  if (!c) return;
+  if (!(c.usuarioUid === S.user?.uid || podeProgramaBaseNoItem(cidadeEfetivaCampanha(c)))) { toast('🔒 Só quem fez o trajeto ou quem tem permissão na cidade pode excluir'); return; }
+  if (c.ativa && c.usuarioUid === S.user?.uid && S.campanhaAtual?.id === id) { toast('Finalize a campanha antes de excluir'); return; }
+  if (!confirm('Excluir a campanha "' + (c.nome || '') + '"' + (c.usuarioNome ? ' de ' + c.usuarioNome : '') + '?\n\nEla sai das listas, do mapa e dos indicadores (km e meta).')) return;
+  try {
+    await window.FB.setDoc(window.FB.doc(window.FB.db, 'campanhas', id), {
+      removida: true, ativa: false, removidaPor: S.user?.nome || S.user?.email || '', removidaEm: window.FB.serverTimestamp()
+    }, { merge: true });
+    toast('Campanha excluída');
+  } catch (e) { console.error(e); toast('Erro ao excluir: ' + (e.message || e)); }
 }
 
 async function reprogramarCampanha(id, novaData) {

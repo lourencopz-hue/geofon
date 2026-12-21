@@ -5546,19 +5546,111 @@ function itensPainelCampanhas() {
   return itens;
 }
 // Vazamentos achados durante as execuções (mesma cidade/DMC, dentro da janela de tempo)
+// ================================================================
+// TRAJETO POR ÁREA E VAZAMENTOS PELO TRAJETO (2026-12-21)
+// ================================================================
+const RAIO_VAZ_TRAJETO_M = 100;
+const FOLGA_VAZ_ANTES_MS = 30 * 60000, FOLGA_VAZ_DEPOIS_MS = 2 * 3600000;
+function bboxDosPontos(pts) {
+  let a = [Infinity, Infinity, -Infinity, -Infinity];
+  pts.forEach(([la, lo]) => { if (lo < a[0]) a[0] = lo; if (la < a[1]) a[1] = la; if (lo > a[2]) a[2] = lo; if (la > a[3]) a[3] = la; });
+  return a;
+}
+// Vazamentos achados por uma lista de execuções: perto do trajeto e no horário (com folga)
 function vazamentosDasExecucoes(execs) {
   const achados = new Map();
   execs.forEach(e => {
     const ini = msDoCampo(e.iniciadoEm); if (!ini) return;
     const fim = msDoCampo(e.finalizadoEm) || (e.ativa ? Date.now() : (msDoCampo(e.atualizadoEm) || ini));
+    const pts = pontosDoCampo(e);
+    const bb = pts.length ? bboxDosPontos(pts) : null;
+    const mg = 0.0015; // ~150 m
     (S.leaks || []).forEach(l => {
-      if (l.cidade !== cidadeEfetivaCampanha(e)) return;
-      if (e.dmc && l.dmc !== e.dmc && !nomesDMCBatem(l.dmc, e.dmc)) return;
       const t = msDoCampo(l.criadoEm);
-      if (t && t >= ini && t <= fim) achados.set(l.id || (l.cidade + t), l);
+      if (!t || t < ini - FOLGA_VAZ_ANTES_MS || t > fim + FOLGA_VAZ_DEPOIS_MS) return;
+      const la = Number(l.lat), lo = Number(l.lng);
+      if (bb && isFinite(la) && isFinite(lo)) {
+        if (lo < bb[0] - mg || lo > bb[2] + mg || la < bb[1] - mg || la > bb[3] + mg) return;
+        let perto = false;
+        for (let i = 0; i < pts.length && !perto; i++) if (distanciaMetros(pts[i][0], pts[i][1], la, lo) <= RAIO_VAZ_TRAJETO_M) perto = true;
+        if (perto) achados.set(l.id || (l.cidade + t), l);
+      } else {
+        // sem coordenadas (ou trajeto vazio): regra antiga — mesma cidade/DMC, dentro do horário
+        if (l.cidade !== cidadeEfetivaCampanha(e)) return;
+        if (e.dmc && l.dmc !== e.dmc && !nomesDMCBatem(l.dmc, e.dmc)) return;
+        if (t >= ini && t <= fim) achados.set(l.id || (l.cidade + t), l);
+      }
     });
   });
   return [...achados.values()];
+}
+// Alocação do trajeto por área: { 'cidade::DMC': metros } ('cidade::' = fora de DMC)
+S._alocCache = S._alocCache || {};
+let _alocPreparando = false;
+function chaveAloc(id, e) { return id + ':' + (e.pontosStr || '').length + ':' + (e.quebrasPausa || []).length + ':' + (e.ativa ? 1 : 0); }
+function nomeDaFeatureDMC(ft) { const p = ft.properties || {}; return p.name||p.Name||p.Nome||p.nome||p.DMC||p.dmc||p.NOME||p.Descricao||p.descricao||p.Label||p.label||''; }
+function poligonosDMCCarregados() {
+  const out = [];
+  (S.leafletLayers.dmc || []).forEach(item => {
+    if (item.removida || !item._geojson || !item._geojson.features) return;
+    item._geojson.features.forEach(ft => {
+      if (!ft.geometry || !['Polygon', 'MultiPolygon'].includes(ft.geometry.type)) return;
+      let bb; try { bb = turf.bbox(ft); } catch (e) { return; }
+      const nomeFt = nomeDaFeatureDMC(ft);
+      const d = nomeFt ? dmcObjPorNome(item.cidade, nomeFt) : null;
+      out.push({ cidade: item.cidade, dmc: d ? d.nome : nomeFt, ft, bb });
+    });
+  });
+  return out;
+}
+function alocarExecucao(e, polys) {
+  const pts = pontosDoCampo(e), q = new Set(e.quebrasPausa || []), res = {};
+  const cidE = cidadeEfetivaCampanha(e);
+  let ultimo = null;
+  for (let i = 1; i < pts.length; i++) {
+    if (q.has(i)) continue;
+    const d = distanciaMetros(pts[i-1][0], pts[i-1][1], pts[i][0], pts[i][1]);
+    if (!(d > 0)) continue;
+    const la = (pts[i-1][0] + pts[i][0]) / 2, lo = (pts[i-1][1] + pts[i][1]) / 2;
+    let achou = null;
+    // tenta primeiro o polígono do trecho anterior (trajeto costuma ficar na mesma área)
+    const testar = pg => lo >= pg.bb[0] && lo <= pg.bb[2] && la >= pg.bb[1] && la <= pg.bb[3] && (() => { try { return turf.booleanPointInPolygon(turf.point([lo, la]), pg.ft); } catch (x) { return false; } })();
+    if (ultimo && testar(ultimo)) achou = ultimo;
+    else for (const pg of polys) if (pg !== ultimo && testar(pg)) { achou = pg; break; }
+    ultimo = achou;
+    const k = achou ? achou.cidade + '::' + achou.dmc : cidE + '::';
+    res[k] = (res[k] || 0) + d;
+  }
+  return res;
+}
+async function prepararAlocacoesCampanhas() {
+  if (_alocPreparando || typeof turf === 'undefined') return;
+  const execs = Object.entries(S.campanhasTodas || {}).filter(([id, e]) => !e.programada && pontosDoCampo(e).length >= 2 && !S._alocCache[chaveAloc(id, e)]);
+  if (!execs.length) return;
+  _alocPreparando = true;
+  try {
+    const bbs = execs.map(([id, e]) => bboxDosPontos(pontosDoCampo(e)));
+    for (const item of (S.leafletLayers.dmc || [])) {
+      if (item.removida) continue;
+      if (item.bbox && !bbs.some(b => bboxesSeTocam(item.bbox, b, 0.002))) continue;
+      try { await garantirGeometriaCarregada(item); } catch (e) {}
+    }
+    const polys = poligonosDMCCarregados();
+    execs.forEach(([id, e]) => { S._alocCache[chaveAloc(id, e)] = alocarExecucao(e, polys); });
+  } catch (e) { console.warn('Alocação por área falhou:', e); }
+  finally { _alocPreparando = false; }
+  renderCampanhasProgramadasDesktop();
+}
+function alocacaoDe(e) { return (e && e.id) ? (S._alocCache[chaveAloc(e.id, e)] || null) : null; }
+// km (metros) por área de uma lista de execuções; sem alocação calculada, tudo vai para a área da campanha
+function kmPorAreaDasExecucoes(execs) {
+  const tot = {};
+  execs.forEach(e => {
+    const a = alocacaoDe(e);
+    if (a) Object.entries(a).forEach(([k, m]) => { tot[k] = (tot[k] || 0) + m; });
+    else { const k = cidadeEfetivaCampanha(e) + '::' + (e.dmc || ''); tot[k] = (tot[k] || 0) + distanciaCampanhaM(e); }
+  });
+  return tot;
 }
 function metricasItemCampanha(it) {
   const execs = it.execs || [];
@@ -5574,15 +5666,18 @@ function metricasItemCampanha(it) {
     if (fimEx && (fimMs == null || fimEx > fimMs)) fimMs = fimEx;
     if (e.usuarioNome) tecnicos.add(e.usuarioNome);
   });
-  const vaz = vazamentosDasExecucoes(execs);
-  let pctRede = null, extRedeKm = null;
+  const vazLista = vazamentosDasExecucoes(execs);
+  const vaz = vazLista;
+  const areas = kmPorAreaDasExecucoes(execs);
+  let pctRede = null, extRedeKm = null, kmDentro = null;
   const c = it.c;
   if (c.dmc && c.cidade) {
     const d = typeof dmcObjPorNome === 'function' ? dmcObjPorNome(c.cidade, c.dmc) : null;
-    if (d && d.extensaoRede) { extRedeKm = d.extensaoRede / 1000; pctRede = extRedeKm > 0 ? km / extRedeKm * 100 : null; }
+    if (d) kmDentro = (areas[c.cidade + '::' + d.nome] || 0) / 1000;
+    if (d && d.extensaoRede) { extRedeKm = d.extensaoRede / 1000; pctRede = extRedeKm > 0 ? kmDentro / extRedeKm * 100 : null; }
   }
   return { km, tempo, dias: dias.size, tecnicos: [...tecnicos], vaz: vaz.length, vazPorKm: km >= 0.05 ? vaz.length / km : null,
-           iniMs, fimMs, algumaAtiva, pctRede, extRedeKm };
+           iniMs, fimMs, algumaAtiva, pctRede, extRedeKm, kmDentro, areas, vazLista };
 }
 function fmtKm(km) { return km < 1 ? Math.round(km * 1000) + ' m' : km.toFixed(km < 10 ? 2 : 1).replace('.', ',') + ' km'; }
 function fmtNum(v, casas) { return v == null ? '—' : v.toFixed(casas).replace('.', ','); }
@@ -5600,6 +5695,7 @@ function popularFiltroCidadeCampanhas() {
 function renderCampanhasProgramadasDesktop() {
   const el = document.getElementById('campanhas-programadas-list');
   if (!el) return;
+  setTimeout(prepararAlocacoesCampanhas, 0);
   popularFiltroCidadeCampanhas();
   const fCid = document.getElementById('camp-f-cidade')?.value || '';
   const fPer = document.getElementById('camp-f-periodo')?.value || 'ano';
@@ -5702,8 +5798,8 @@ function cartaoCampanhaDesktop(it, hoje) {
       <div><b>${m.dias}</b>${m.dias === 1 ? 'dia' : 'dias'} · ${formatarDuracaoMs(m.tempo)}</div>
       <div><b>${m.vaz}</b>vazamentos</div>
       <div><b>${m.vazPorKm == null ? '—' : fmtNum(m.vazPorKm, 2)}</b>vaz. / km</div>
-      ${m.pctRede != null ? `<div title="km percorridos ÷ ${fmtNum(m.extRedeKm, 1)} km de rede do DMC (aproximação: inclui repasses)"><b>${fmtNum(Math.min(m.pctRede, 999), 0)}%</b>da rede do DMC</div>` : ''}
-    </div>` : '';
+      ${m.pctRede != null ? `<div title="km feitos DENTRO do DMC (${fmtKm(m.kmDentro || 0)}) ÷ ${fmtNum(m.extRedeKm, 1)} km de rede do DMC (inclui repasses)"><b>${fmtNum(Math.min(m.pctRede, 999), 0)}%</b>da rede do DMC</div>` : ''}
+    </div>${linhaPorAreaCampanha(m, c)}` : '';
 
   const botoes = [];
   if (it.execs.some(e => pontosDoCampo(e).length >= 2)) botoes.push(`<button class="btn sm" onclick="verCampanhaNoMapa('${id}')"><i class="ti ti-map-2"></i> Ver no mapa</button>`);
@@ -5752,15 +5848,21 @@ function calcMetaCidade(c, ano) {
   const densCid = L.lig > 0 && R.km > 0 ? L.lig / R.km : null;
   const ini = new Date(ano, 0, 1).getTime(), fim = new Date(ano + 1, 0, 1).getTime();
   const porDMC = new Map(); let kmResto = 0, km = 0;
-  Object.values(S.campanhasTodas || {}).forEach(e => {
-    if (e.programada || cidadeEfetivaCampanha(e) !== c.id) return;
-    const t = msDoCampo(e.iniciadoEm); if (!t || t < ini || t >= fim) return;
-    const k = distanciaCampanhaM(e) / 1000; if (!(k > 0)) return;
-    km += k;
-    const d = e.dmc ? dmcObjPorNome(c.id, e.dmc) : null;
-    if (d && Number(d.ligacoes) > 0 && Number(d.extensaoRede) > 0) {
-      const ch = d.nome; const o = porDMC.get(ch) || { d, km: 0 }; o.km += k; porDMC.set(ch, o);
-    } else kmResto += k;
+  Object.entries(S.campanhasTodas || {}).forEach(([id, e0]) => {
+    if (e0.programada) return;
+    const t = msDoCampo(e0.iniciadoEm); if (!t || t < ini || t >= fim) return;
+    // cada trecho conta na cidade/DMC onde foi feito (2026-12-21)
+    const areas = kmPorAreaDasExecucoes([{ id, ...e0 }]);
+    Object.entries(areas).forEach(([chave, m]) => {
+      const [cid, dmcNome] = chave.split('::');
+      if (cid !== c.id) return;
+      const k = m / 1000; if (!(k > 0)) return;
+      km += k;
+      const d = dmcNome ? dmcObjPorNome(c.id, dmcNome) : null;
+      if (d && Number(d.ligacoes) > 0 && Number(d.extensaoRede) > 0) {
+        const ch = d.nome; const o = porDMC.get(ch) || { d, km: 0 }; o.km += k; porDMC.set(ch, o);
+      } else kmResto += k;
+    });
   });
   let unid = 0;
   porDMC.forEach(({ d, km: kd }) => { unid += Math.min(kd * Number(d.ligacoes) / (Number(d.extensaoRede) / 1000), Number(d.ligacoes)); });
@@ -5880,6 +5982,26 @@ async function excluirCampanhaLivre(id) {
     }, { merge: true });
     toast('Campanha excluída');
   } catch (e) { console.error(e); toast('Erro ao excluir: ' + (e.message || e)); }
+}
+
+// "Por área: Rio Maina 2,3 km · 1 vaz. | Wosocris 1,1 km · 3 vaz." — só quando o trajeto
+// passou por mais de uma área ou por área diferente da campanha.
+function linhaPorAreaCampanha(m, c) {
+  const ents = Object.entries(m.areas || {}).filter(([k, v]) => v >= 20);
+  if (!ents.length) return '';
+  const dmcCamp = c.dmc ? (dmcObjPorNome(c.cidade, c.dmc) || {}).nome || c.dmc : '';
+  const unica = ents.length === 1 && ents[0][0] === (c.cidade + '::' + dmcCamp);
+  if (unica) return '';
+  ents.sort((a, b) => b[1] - a[1]);
+  const partes = ents.map(([k, v]) => {
+    const [cid, dmc] = k.split('::');
+    const nomeCid = (S.cidades.find(x => x.id === cid) || {}).nome || '';
+    const nv = (m.vazLista || []).filter(l => l.cidade === cid && (dmc ? (l.dmc === dmc || nomesDMCBatem(l.dmc, dmc)) : !l.dmc)).length;
+    const rot = dmc ? (dmcObjPorNome(cid, dmc) ? labelDMCGestao(dmcObjPorNome(cid, dmc)) : dmc) : 'fora de DMC' + (cid !== c.cidade && nomeCid ? ' (' + nomeCid + ')' : '');
+    const destaque = dmc && dmc === dmcCamp ? 'font-weight:700' : '';
+    return `<span style="${destaque}">${escHtml(rot)} ${fmtKm(v / 1000)}${nv ? ' · ' + nv + ' vaz.' : ''}</span>`;
+  });
+  return `<div class="camp-sub" style="margin-top:4px"><i class="ti ti-chart-pie" style="font-size:11px"></i> Por área: ${partes.join(' &nbsp;|&nbsp; ')}</div>`;
 }
 
 async function reprogramarCampanha(id, novaData) {

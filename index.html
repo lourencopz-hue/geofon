@@ -18571,7 +18571,7 @@ function setor_montarGrafo(features, tol, insercoes) {
     if (e.fechadaPor) { const dnT = tubos[e.tubo].dn; for (let i = cand.length - 1; i >= 0; i--) if (!(cand[i][0].dns.length && dnT && setor_dnCompat(cand[i][0].dns, dnT))) { LIG(e, cand[i][0], 'naoCap', cand[i][1]); cand.splice(i, 1); } }
     if (!cand.length) return;
     const dMin = Math.min(...cand.map(c => c[1]));
-    cand.forEach(([o, d]) => { if (d <= dMin + 0.3) { LIG(e, o, 'ep', d); unir(e.id, E + o.id); e.liga++; o.liga++; o.nPontas = (o.nPontas || 0) + 1; (e.pecasLig || (e.pecasLig = [])).push(o); } });
+    cand.forEach(([o, d]) => { if (d <= dMin + 0.3) { LIG(e, o, 'ep', d); unir(e.id, E + o.id); e.liga++; o.liga++; if (d === dMin) setor_ocupaPonta(o, e); (e.pecasLig || (e.pecasLig = [])).push(o); } });
   });
   // Tubo curto com as duas pontas na mesma peça (ex.: toco de 0,3 m entre o tê e a curva, desenhado
   // colado no tê): um tubo não tem as duas pontas na mesma conexão. A ponta que tiver outra peça
@@ -18580,6 +18580,7 @@ function setor_montarGrafo(features, tol, insercoes) {
     const A = pontas[t.a], B = pontas[t.b];
     if (!A.pecasLig || !B.pecasLig || A.pecasLig.length !== 1 || B.pecasLig.length !== 1 || A.pecasLig[0] !== B.pecasLig[0]) return;
     const X = A.pecasLig[0];
+    X.nPontas = Math.max(0, (X.nPontas || 0) - 1); // o mesmo tubo ocupa uma saída só
     let best = null;
     [A, B].forEach(e => vizinhos(e.xy, tol.r1).forEach(([k, o, d]) => {
       if (k !== 'p' || o === X || o.operavel || o.terminal || bloqueado(e.xy, o.xy)) return;
@@ -18588,7 +18589,7 @@ function setor_montarGrafo(features, tol, insercoes) {
       if (!best || d < best.d) best = { e, o, d };
     }));
     if (!best) return;
-    LIG(best.e, best.o, 'ep', best.d); unir(best.e.id, E + best.o.id); best.e.liga++; best.o.liga++; best.o.nPontas = (best.o.nPontas || 0) + 1; best.e.pecasLig.push(best.o);
+    LIG(best.e, best.o, 'ep', best.d); unir(best.e.id, E + best.o.id); best.e.liga++; best.o.liga++; setor_ocupaPonta(best.o, best.e); best.e.pecasLig.push(best.o);
   });
   // Cap/hidrante: une com o que escolheu acima
   pecas.forEach(p => {
@@ -18600,15 +18601,28 @@ function setor_montarGrafo(features, tol, insercoes) {
   // Peça com peça (tê encostado numa redução, curva com curva) a até 5 m: junta, a não ser que
   // sejam de diâmetros diferentes E as duas já estejam completas (tê com os 3 tubos chegando).
   // É o caso de duas redes paralelas, cada uma com seu tê no mesmo cruzamento.
-  const completa = (p) => (p.nPontas || 0) >= setor_saidasPeca(p);
+  // Cada peça tem um número de saídas (curva/luva/redução 2, tê 3, cruzeta 4). As saídas são
+  // ocupadas pelas pontas de tubo, pelo cap e pelas peças encostadas. Peça com peça: das mais
+  // perto para as mais longe; não junta quando as duas já estão com todas as saídas ocupadas, de
+  // qualquer diâmetro
+  // (2026-12-21: redes paralelas do mesmo DN, uma de cada lado da rua, com as curvas a < 5 m).
+  const ocup = (p) => (p.nPontas || 0) + (p.nPecas || 0);
+  const completa = (p) => ocup(p) === setor_saidasPeca(p); // a mais que as saídas = desenho confuso: não confia
+  const pares = [];
   pecas.forEach(p => {
     if (p.operavel || p.terminal) return;
     vizinhos(p.xy, tol.r2).forEach(([k, o, d]) => {
       if (k !== 'p' || o.operavel || o.terminal || o.id <= p.id || bloqueado(p.xy, o.xy)) return;
-      if (!setor_dnPecasCompat(p.dns, o.dns) && completa(p) && completa(o)) { p.naoJuntou = (p.naoJuntou || 0) + 1; o.naoJuntou = (o.naoJuntou || 0) + 1; LIG(p, o, 'nao', d); return; }
-      LIG(p, o, 'pc', d);
-      unir(E + p.id, E + o.id); p.liga++; o.liga++;
+      pares.push([p, o, d]);
     });
+  });
+  pares.sort((a, b) => a[2] - b[2]);
+  pares.forEach(([p, o, d]) => {
+    if (d >= 0.5 && completa(p) && completa(o)) { p.naoJuntou = (p.naoJuntou || 0) + 1; o.naoJuntou = (o.naoJuntou || 0) + 1; LIG(p, o, 'nao', d); return; }
+    LIG(p, o, 'pc', d);
+    // só ocupa saída quando liga coisas que ainda estavam separadas (A–B, B–C e A–C perto: um encaixe a mais não conta)
+    if (raiz(E + p.id) !== raiz(E + o.id)) { p.nPecas = (p.nPecas || 0) + 1; o.nPecas = (o.nPecas || 0) + 1; }
+    unir(E + p.id, E + o.id); p.liga++; o.liga++;
   });
   // Peças operáveis: ligam-se às pontas e peças fixas próximas, de cada lado.
   const valvulas = [];
@@ -18619,7 +18633,7 @@ function setor_montarGrafo(features, tol, insercoes) {
     vizinhos(p.xy, Math.max(tol.r1, tol.r2)).forEach(([k, o, d]) => {
       if (k === 'e' && d <= tol.r1 && !bloqueado(p.xy, o.xy)) { marcar(raiz(o.id), o, tubos[o.tubo].dn); o.liga++; p.liga++; lig.push(o.xy); LIG(p, o, 'v', d); }
       else if (k === 'p' && o !== p && d <= tol.r2 && !o.terminal && !bloqueado(p.xy, o.xy)) {
-        if (o.operavel) { vizV.push(o.id); lig.push(o.xy); } else { marcar(raiz(E + o.id), o, null); o.liga++; p.liga++; lig.push(o.xy); LIG(p, o, 'v', d); }
+        if (o.operavel) { vizV.push(o.id); lig.push(o.xy); } else { marcar(raiz(E + o.id), o, null); o.liga++; p.liga++; o.nValv = (o.nValv || 0) + 1; lig.push(o.xy); LIG(p, o, 'v', d); }
       }
     });
     // Registro que só achou um lado: o tubo do outro lado às vezes para um pouco mais longe
@@ -18666,6 +18680,13 @@ function setor_dnPerto(a, b) { return Math.abs(a - b) <= 0.25 * Math.max(a, b); 
 function setor_dnCompat(dns, dnTubo) { return !dns || !dns.length || !dnTubo || dns.some(d => setor_dnPerto(d, dnTubo)); }
 function setor_dnPecasCompat(a, b) { return !a || !b || !a.length || !b.length || a.some(x => b.some(y => setor_dnPerto(x, y))); }
 // Quantas saídas a peça tem (tê 3, cruzeta 4, curva/luva/redução/adaptador 2). Desconhecida = sem limite.
+// Ponta de tubo ocupando uma saída da peça. Tubo desenhado em dobro (mesmo ponto, 0,5 m) conta uma vez.
+function setor_ocupaPonta(o, e) {
+  const k = Math.round(e.xy[0] * 2) + ',' + Math.round(e.xy[1] * 2);
+  o._ptLoc = o._ptLoc || new Set();
+  if (o._ptLoc.has(k)) return;
+  o._ptLoc.add(k); o.nPontas = (o.nPontas || 0) + 1;
+}
 function setor_saidasPeca(p) {
   const t = textoBusca(String(p.tipo || '') + ' ' + String(p.props && p.props.tipo || ''));
   if (p.tipo === 'te' || /\bte\b/.test(t)) return 3;
@@ -20337,9 +20358,73 @@ function setor_descLig(o) {
   const tipo = o.operavel ? setor_nomeTipoMin(o.operavel) : (o.tipo === 'insercao' ? 'peça inserida' : (o.tipo || 'peça'));
   return escHtml(tipo + (nome ? ' ' + nome : '') + (o.dns && o.dns.length ? ' (DN ' + o.dns.join('x') + ')' : ''));
 }
+// ===== Bocais abertos (2026-12-21) =====
+// Rede com água que termina "no ar": ponta de tubo sem nada (sem cap, registro, descarga, peça,
+// reservatório) ou peça com saída sobrando (curva com 1 tubo, tê com 2). No campo seria água
+// vazando; quase sempre é falha do cadastro (falta o cap, o tubo ou a peça).
+function setor_bocaisAbertos() {
+  const st = setor_st(), G = st.G, R = st.R;
+  if (!G || !R) return [];
+  if (st._bocaisR === R) return st._bocais;
+  const agua = (g) => { const c = R.comps[R.compG[g]]; return !!(c && c.situacao === 'agua'); };
+  // pontas usadas como lado de reservatório/ETA e pontos de origem marcados: não são bocais
+  const usados = [];
+  (st.elems || []).forEach(e => (e.lados || []).forEach(l => { if (l && l.ll) usados.push(l.ll); }));
+  (st.origens || []).forEach(o => usados.push([o.lat, o.lng]));
+  const perto = (ll, r) => usados.some(u => setor_distM(u, ll) < r);
+  const out = [];
+  G.pontas.forEach(e => {
+    if (e.liga !== 0) return;
+    const t = G.tubos[e.tubo];
+    if (!agua(t.g) || perto(e.ll, 15)) return;
+    out.push({ tipo: 'ponta', ll: e.ll, txt: 'Ponta de tubo' + (t.dn ? ' DN ' + t.dn : '') + ' sem nada ligado', det: 'tubo de ' + formatarExtensao(t.comp) });
+  });
+  // saídas ocupadas por peça = tudo o que ligou nela (pontas, peças, registros, cap)
+  const occ = new Map();
+  const chaveDe = (x) => x.props ? 'p' + x.id : 'e' + Math.round(x.xy[0] * 2) + ',' + Math.round(x.xy[1] * 2);
+  const add = (p, k) => { if (!p.props || p.operavel) return; if (!occ.has(p)) occ.set(p, new Set()); occ.get(p).add(k); };
+  G.ligs.forEach(([a, b, t]) => { if (t === 'nao' || t === 'naoCap') return; add(a, chaveDe(b)); add(b, chaveDe(a)); });
+  G.pecas.forEach(p => {
+    if (p.operavel || p.terminal || p.neutra || p.tipo === 'insercao' || p.g == null) return;
+    const cod = String((p.props && (p.props.codigo || p.props.name)) || '');
+    if (/^(BRS|CT|PE\d)/i.test(cod) || /colar|bra[cç]adeira/i.test(String(p.props && p.props.tipo || ''))) return; // derivação de ramal: o ramal não é desenhado
+    const sa = setor_saidasPeca(p); if (!isFinite(sa)) return;
+    const n = (occ.get(p) || new Set()).size;
+    if (n >= sa || !agua(p.g)) return;
+    out.push({ tipo: 'peca', ll: p.ll, txt: (cod || setor_descLig(p)) + ': ' + (sa - n) + ' saída' + (sa - n > 1 ? 's' : '') + ' sem nada', det: n + ' de ' + sa + ' saídas ligadas' });
+  });
+  st._bocaisR = R; st._bocais = out;
+  return out;
+}
+function setor_bocaisCardHTML() {
+  const st = setor_st(); if (!st.G) return '';
+  const lst = setor_bocaisAbertos();
+  if (!lst.length) return '';
+  const nP = lst.filter(x => x.tipo === 'ponta').length;
+  return '<div class="card" style="padding:10px 12px;margin-bottom:10px;border-left:4px solid #1c7ed6"><b style="font-size:12.5px;color:#1c7ed6"><i class="ti ti-droplet-exclamation"></i> Possíveis bocais abertos (' + lst.length + ')</b>' +
+    '<div style="font-size:11px;color:var(--text2);margin:2px 0 4px">Rede com água que termina sem nada: ' + nP + ' ponta(s) de tubo e ' + (lst.length - nP) + ' peça(s) com saída sobrando. No campo seria água vazando; em geral falta o cap, o tubo ou a peça no cadastro. No mapa: gota azul.</div>' +
+    '<div style="max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:6px"><table class="data-table" style="width:100%;font-size:11.5px;margin:0"><tbody>' +
+    lst.map(x => '<tr><td><i class="ti ti-' + (x.tipo === 'ponta' ? 'point' : 'git-fork') + '" style="color:#1c7ed6"></i> ' + escHtml(x.txt) + '<br><small style="color:var(--text3)">' + escHtml(x.det) + '</small></td>' +
+      '<td style="text-align:right"><button class="btn sm" title="Ver no mapa" onclick="setor_irPara(' + x.ll[0] + ',' + x.ll[1] + ',19)"><i class="ti ti-focus-2"></i></button></td></tr>').join('') +
+    '</tbody></table></div></div>';
+}
+function setor_desenharBocais() {
+  const st = setor_st(); if (!mapSetor) return;
+  if (!st.camBocais) st.camBocais = L.layerGroup().addTo(mapSetor);
+  st.camBocais.clearLayers();
+  if (!st.G || mapSetor.getZoom() < 15) return;
+  const b = mapSetor.getBounds().pad(0.2);
+  setor_bocaisAbertos().forEach(x => {
+    if (!b.contains(x.ll)) return;
+    L.marker(x.ll, { pane: 'paneSetorValv', keyboard: false, icon: L.divIcon({ className: '', iconSize: [16, 16], iconAnchor: [8, 15],
+      html: '<div style="width:14px;height:14px;background:#1c7ed6;border:2px solid #fff;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 0 0 1px rgba(0,0,0,.35)"></div>' }) })
+      .bindTooltip('<b>Possível bocal aberto</b><br>' + escHtml(x.txt) + '<br><small>' + escHtml(x.det) + '</small>', { direction: 'top' }).addTo(st.camBocais);
+  });
+}
 function setor_desenharLigacoes() {
   const st = setor_st();
   if (!mapSetor) return;
+  setor_desenharBocais();
   if (!st.camLig) { st.camLig = L.layerGroup().addTo(mapSetor); st.rendLig = L.svg({ pane: 'paneSetorValv' }); }
   st.camLig.clearLayers();
   const G = st.G, ver = G && G.ligs && mapSetor.getZoom() >= SETOR_LIG_ZOOM;
@@ -21018,7 +21103,7 @@ function setor_render() {
 
   // Modo Usar: só resumo, Isolar trecho, Sem água pelo fechamento, Descargas abertas e Simulação
   if (!setor_emCalib()) {
-    el.innerHTML = setor_isoCardHTML() + setor_semAguaCardHTML() + setor_semOrigemCardHTML() + setor_descargasCardHTML() + setor_simCardHTML();
+    el.innerHTML = setor_isoCardHTML() + setor_semAguaCardHTML() + setor_semOrigemCardHTML() + setor_bocaisCardHTML() + setor_descargasCardHTML() + setor_simCardHTML();
     setor_desenharSelSemOrigem();
     return;
   }
@@ -21027,7 +21112,7 @@ function setor_render() {
   let h = setor_moverCardHTML() + setor_ligarCardHTML() + setor_isoCardHTML();
   // Áreas sem água pelos fechamentos
   const areas = st.areasSemAgua || [];
-  h += setor_semAguaCardHTML();
+  h += setor_semAguaCardHTML() + setor_bocaisCardHTML();
   if (false) {
     h += '<div class="card" style="padding:10px 12px;margin-bottom:10px;border-left:4px solid ' + SETOR_COR_SEM_AGUA + '"><b style="font-size:12.5px;color:var(--red)"><i class="ti ti-droplet-off"></i> Sem água pelo fechamento (' + areas.length + ')</b>' +
       areas.map((c, i) => '<div style="border-top:1px solid var(--border);padding:6px 0;font-size:11.5px"><div style="display:flex;justify-content:space-between;align-items:center"><b>Área ' + (i + 1) + ': ' + formatarExtensao(c.km) + ' · ' + (c.geo ? c.areaHa.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' ha' : 'calculando a área…') + '</b>' +

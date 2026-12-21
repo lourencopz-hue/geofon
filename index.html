@@ -18564,7 +18564,24 @@ function setor_montarGrafo(features, tol, insercoes) {
     if (e.fechadaPor) { const dnT = tubos[e.tubo].dn; for (let i = cand.length - 1; i >= 0; i--) if (!(cand[i][0].dns.length && dnT && setor_dnCompat(cand[i][0].dns, dnT))) { LIG(e, cand[i][0], 'naoCap', cand[i][1]); cand.splice(i, 1); } }
     if (!cand.length) return;
     const dMin = Math.min(...cand.map(c => c[1]));
-    cand.forEach(([o, d]) => { if (d <= dMin + 0.3) { LIG(e, o, 'ep', d); unir(e.id, E + o.id); e.liga++; o.liga++; o.nPontas = (o.nPontas || 0) + 1; } });
+    cand.forEach(([o, d]) => { if (d <= dMin + 0.3) { LIG(e, o, 'ep', d); unir(e.id, E + o.id); e.liga++; o.liga++; o.nPontas = (o.nPontas || 0) + 1; (e.pecasLig || (e.pecasLig = [])).push(o); } });
+  });
+  // Tubo curto com as duas pontas na mesma peça (ex.: toco de 0,3 m entre o tê e a curva, desenhado
+  // colado no tê): um tubo não tem as duas pontas na mesma conexão. A ponta que tiver outra peça
+  // por perto (até a tolerância ponta–peça) liga também nela — senão a peça do outro lado fica solta.
+  tubos.forEach(t => {
+    const A = pontas[t.a], B = pontas[t.b];
+    if (!A.pecasLig || !B.pecasLig || A.pecasLig.length !== 1 || B.pecasLig.length !== 1 || A.pecasLig[0] !== B.pecasLig[0]) return;
+    const X = A.pecasLig[0];
+    let best = null;
+    [A, B].forEach(e => vizinhos(e.xy, tol.r1).forEach(([k, o, d]) => {
+      if (k !== 'p' || o === X || o.operavel || o.terminal || bloqueado(e.xy, o.xy)) return;
+      if (o.dns.length && t.dn && !setor_dnCompat(o.dns, t.dn)) return; // só peça do mesmo diâmetro
+      if (e.fechadaPor && !(o.dns.length && t.dn)) return;
+      if (!best || d < best.d) best = { e, o, d };
+    }));
+    if (!best) return;
+    LIG(best.e, best.o, 'ep', best.d); unir(best.e.id, E + best.o.id); best.e.liga++; best.o.liga++; best.o.nPontas = (best.o.nPontas || 0) + 1; best.e.pecasLig.push(best.o);
   });
   // Cap/hidrante: une com o que escolheu acima
   pecas.forEach(p => {

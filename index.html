@@ -18685,6 +18685,8 @@ function setor_orientarBoosters(G, origens) {
       o.modo = 'manual';
       v.ladosInfo.forEach((l, i) => { const p = (l.ent && l.ent.papel) || setor_papelDoLado(v.sentidoManual, l.llOrig || l.ll) || 'S'; o.papel[i] = p; (p === 'E' ? o.E : p === 'F' ? o.F : o.S).add(l.g); });
       if (!o.E.size) o.alerta = 'sem_entrada';
+    } else if (v.ladosInfo.some(l => l.res)) { // ligado direto num reservatório: puxa dele (entrada), o resto é saída
+      v.ladosInfo.forEach((l, i) => { const p = l.res ? 'E' : 'S'; o.papel[i] = p; (p === 'E' ? o.E : o.S).add(l.g); });
     } else { o.pendente = true; auto.push(v); }
     orient.set(v.id, o);
   });
@@ -18890,6 +18892,12 @@ function setor_ligarOrigens() {
     const p = (e.papeis || [])[i];
     if (p === 'S' || p === 'ES') out.push({ id: 'e_' + e.id + '_' + i, nome: e.nome, g: l.g, tipo: e.tipo, elemId: e.id });
   }));
+  Object.entries(st.G._gRes || {}).forEach(([rid, g]) => {
+    const e = (st.elems || []).find(x => x.id === rid); if (!e || e.estado === 'ignorado') return;
+    let usado = false, origem = false;
+    st.G.valvulas.forEach(v => (v.ladosInfo || []).forEach(l => { if (l.res === rid && l.g === g) { usado = true; if (!(l.ent && l.ent.papel === 'S')) origem = true; } }));
+    if (usado && origem) out.push({ id: 'r_' + rid, nome: e.nome, g, tipo: e.tipo, elemId: rid, viaBooster: true });
+  });
   st.origensCalc = out;
 }
 
@@ -19933,18 +19941,19 @@ function setor_htmlLados(kind, id) {
   const idJs = kind === 'v' ? id : '\'' + id + '\'';
   return '<table style="width:100%;font-size:11.5px;margin-top:4px;border-collapse:collapse">' + lados.map((l, i) =>
     '<tr><td style="padding:2px 0"><b style="display:inline-block;width:18px;height:18px;border-radius:50%;background:' + (SETOR_COR_PAPEL[papeis[i]] || '#868e96') + ';color:#fff;text-align:center;line-height:18px;font-size:10.5px">' + SETOR_LETRAS[i] + '</b>' +
-    (l.dn ? ' DN ' + l.dn : '') + ' <small style="color:var(--text3)">trecho ' + formatarExtensao(setor_st().G.kmGrupo[l.g]) + ((kind === 'e' || l.lig) && l.d != null ? ' · a ' + Math.round(l.d) + ' m' : '') + '</small>' +
-    (l.lig ? '<br><small style="color:#1c7ed6">' + (l.extra ? 'lado a mais, ligado à mão' : 'religado à mão') + '</small>' : '') + '</td>' +
+    (l.res ? setor_txtLadoRes(l) : (l.dn ? ' DN ' + l.dn : '') + ' <small style="color:var(--text3)">trecho ' + formatarExtensao(setor_st().G.kmGrupo[l.g]) + ((kind === 'e' || l.lig) && l.d != null ? ' · a ' + Math.round(l.d) + ' m' : '') + '</small>') +
+    (l.lig ? '<br><small style="color:#1c7ed6">' + (l.res ? 'ligado direto ao reservatório' : l.extra ? 'lado a mais, ligado à mão' : 'religado à mão') + '</small>' : '') + '</td>' +
     '<td style="text-align:right"><select onchange="setor_definirPapel(\'' + kind + '\',' + (kind === 'v' ? id : '\'' + id + '\'') + ',' + i + ',this.value)" style="font-size:11px;padding:1px 3px">' +
     (papeis[i] === '?' ? '<option value="?" selected>— indefinido —</option>' : '') +
     Object.entries(op).map(([k, n]) => '<option value="' + k + '"' + (papeis[i] === k ? ' selected' : '') + '>' + n + '</option>').join('') + '</select>' +
-    '<div style="margin-top:2px;white-space:nowrap"><button class="btn sm" style="padding:1px 6px;font-size:10.5px" title="Ligar este lado em outro tubo" onclick="setor_ligarLado(\'' + kind + '\',' + idJs + ',' + i + ')"><i class="ti ti-link"></i> Religar</button>' +
+    '<div style="margin-top:2px;white-space:nowrap"><button class="btn sm" style="padding:1px 6px;font-size:10.5px" title="Ligar este lado em outro tubo' + (kind === 'v' ? ' ou num reservatório' : '') + '" onclick="setor_ligarLado(\'' + kind + '\',' + idJs + ',' + i + ')"><i class="ti ti-link"></i> Religar</button>' +
     (l.lig ? ' <button class="btn sm" style="padding:1px 6px;font-size:10.5px" title="Voltar à ligação do desenho" onclick="setor_desligarLado(\'' + kind + '\',' + idJs + ',' + i + ')"><i class="ti ti-unlink"></i> ' + (l.extra ? 'Tirar' : 'Desfazer') + '</button>' : '') + '</div></td></tr>').join('') + '</table>' +
     '<button class="btn sm" style="margin-top:4px;font-size:10.5px" onclick="setor_ligarLado(\'' + kind + '\',' + idJs + ',-1)"><i class="ti ti-plus"></i> Ligar mais um tubo</button>' +
     '<div style="font-size:10.5px;color:var(--text3);margin-top:3px">As letras aparecem no mapa. Clique na letra (ou no tubo) para trocar entrada/saída. "Religar" leva o lado para outro tubo.</div>';
 }
 function setor_popupElem(eid) {
   const st = setor_st(); const e = st.elems.find(x => x.id === eid); if (!e) return;
+  if (st.modo === 'ligarLado' && st.ligar && st.ligar.kind === 'v' && (e.tipo === 'reservatorio' || e.tipo === 'eta')) { setor_concluirLigarRes(e); return; }
   if (!setor_emCalib()) {
     st.ladosSel = null;
     L.popup({ offset: [0, -8] }).setLatLng([e.lat, e.lng]).setContent('<div style="min-width:200px"><b>' + escHtml(e.nome) + '</b><br><small>' + SETOR_ROTULO_ELEM[e.tipo] + (e.sub ? ' · ' + escHtml(e.sub) : '') + '</small><br><small style="color:var(--text3)">' + e.lat.toFixed(6) + ', ' + e.lng.toFixed(6) + '</small></div>').openOn(mapSetor);
@@ -20029,7 +20038,7 @@ function setor_desenharLigacoes() {
     linha(a.ll, o.ll, t, setor_descLig(a) + '<br>→ ' + setor_descLig(o) + '<br>distância ' + km(d));
   });
   // Lados religados à mão (booster, reservatório, ETA)
-  const man = (centro, lados, nome) => (lados || []).forEach(l => { if (l && l.lig && (b.contains(centro) || b.contains(l.lig))) linha(centro, l.lig, 'man', escHtml(nome) + '<br>→ ponta do tubo escolhido' + (l.dn ? ' (DN ' + l.dn + ')' : '') + (l.d != null ? '<br>distância ' + km(l.d) : '')); });
+  const man = (centro, lados, nome) => (lados || []).forEach(l => { if (l && l.lig && (b.contains(centro) || b.contains(l.lig))) linha(centro, l.lig, 'man', escHtml(nome) + '<br>→ ' + (l.res ? 'reservatório (ligado direto)' : 'ponta do tubo escolhido') + (l.dn ? ' (DN ' + l.dn + ')' : '') + (l.d != null ? '<br>distância ' + km(l.d) : '')); });
   G.valvulas.forEach(v => man(v.ll, v.ladosInfo, (v.elem && v.elem.nome) || setor_nomeTipoMin(v.operavel)));
   (st.elems || []).forEach(e => { if (e && e.lados && isFinite(e.lat)) man([e.lat, e.lng], e.lados, e.nome || setor_nomeTipoMin(e.tipo)); });
   G.pontas.forEach(e => { if (e.liga === 0 && b.contains(e.ll)) L.circleMarker(e.ll, { renderer: st.rendLig, pane: 'paneSetorValv', radius: 5, color: '#e00000', weight: 2, fill: false })
@@ -20203,8 +20212,27 @@ function setor_entLado(l, papel) {
   const o = { ll: setor_ll7(l.llOrig || l.ll) };
   if (papel && papel !== '?') o.papel = papel;
   if (l.lig) o.lig = setor_ll7(l.lig);
+  if (l.res) o.res = l.res;
   if (l.extra) o.extra = true;
   return o;
+}
+// Booster ligado direto num reservatório/ETA: o reservatório vira um "grupo" próprio (sem tubo),
+// criado uma vez por montagem. Ele é origem do cálculo quando o booster puxa dele (lado de
+// entrada ou automático); se o lado é só de saída (booster enche o reservatório), não é origem.
+function setor_grupoReserv(G, resId) {
+  const e = (setor_st().elems || []).find(x => x.id === resId && (x.tipo === 'reservatorio' || x.tipo === 'eta'));
+  if (!e) return null;
+  G._gRes = G._gRes || {};
+  if (G._gRes[resId] != null) return G._gRes[resId];
+  const g = G.nG++;
+  const km = new Float64Array(G.nG); km.set(G.kmGrupo); G.kmGrupo = km;
+  G.valvDoGrupo.push([]);
+  G._gRes[resId] = g;
+  return g;
+}
+function setor_txtLadoRes(l) {
+  const e = (setor_st().elems || []).find(x => x.id === l.res);
+  return ' <i class="ti ti-building-warehouse" style="color:#1c7ed6"></i> <b>' + escHtml(e ? e.nome : 'Reservatório') + '</b>' + (l.d != null ? ' <small style="color:var(--text3)">· a ' + Math.round(l.d) + ' m</small>' : '');
 }
 function setor_grupoDaPonta(G, ll) {
   const xy = G.proj([ll[1], ll[0]]); let best = null;
@@ -20219,14 +20247,16 @@ function setor_idxLado(lados, ll) {
 function setor_aplicarLigLados(lados, sentido, G, centro) {
   (sentido || []).forEach(e => {
     if (!e || !e.lig) return;
-    const r = setor_grupoDaPonta(G, e.lig);
+    let r;
+    if (e.res) { const g = setor_grupoReserv(G, e.res); if (g == null) return; r = { g, dn: null }; } // reservatório sumiu da planilha: volta ao original
+    else r = setor_grupoDaPonta(G, e.lig);
     if (!r) return; // o tubo escolhido sumiu da rede: o lado volta ao original
     const d = setor_distM(centro, e.lig);
-    if (e.extra) { lados.push({ g: r.g, ll: e.lig, lig: e.lig, d, dn: r.dn, extra: true, ent: e }); return; }
+    if (e.extra) { lados.push({ g: r.g, ll: e.lig, lig: e.lig, d, dn: r.dn, extra: true, ent: e, res: e.res }); return; }
     const i = setor_idxLado(lados, e.ll); if (i < 0) return;
     const l = lados[i];
     if (!l.llOrig) l.llOrig = l.ll;
-    l.ll = e.lig; l.lig = e.lig; l.g = r.g; l.dn = r.dn; l.d = d; l.ent = e;
+    l.ll = e.lig; l.lig = e.lig; l.g = r.g; l.dn = r.dn; l.d = d; l.ent = e; if (e.res) l.res = e.res; else delete l.res;
   });
   return lados;
 }
@@ -20238,7 +20268,7 @@ function setor_aplicarLigacoes() {
     const mexido = v.ladosInfo.some(l => l.extra || l.llOrig);
     if (mexido) {
       v.ladosInfo = v.ladosInfo.filter(l => !l.extra);
-      v.ladosInfo.forEach(l => { if (l.llOrig) { l.ll = l.llOrig; delete l.llOrig; } if (l.gOrig != null) l.g = l.gOrig; if (l.dnOrig !== undefined) l.dn = l.dnOrig; delete l.lig; delete l.d; });
+      v.ladosInfo.forEach(l => { if (l.llOrig) { l.ll = l.llOrig; delete l.llOrig; } if (l.gOrig != null) l.g = l.gOrig; if (l.dnOrig !== undefined) l.dn = l.dnOrig; delete l.lig; delete l.d; delete l.res; });
     }
     v.ladosInfo.forEach(l => { delete l.ent; });
     const temLig = (v.sentidoManual || []).some(e => e && e.lig);
@@ -20305,6 +20335,18 @@ function setor_concluirLigar(t) {
   const sent = lados.map((l, j) => { const e = setor_entLado(l, pap(j)); if (j === L0.i) e.lig = lig; return e; });
   if (L0.i < 0) { const e = { ll: lig, lig, extra: true }; if (!auto) e.papel = 'S'; sent.push(e); }
   toast('Ligado ao tubo' + (t.dn ? ' DN ' + t.dn : '') + ' a ' + Math.round(setor_distM(p.ll, centro)) + ' m');
+  setor_gravarSentido(L0.kind, L0.id, sent);
+}
+function setor_concluirLigarRes(e) {
+  const st = setor_st(), L0 = st.ligar;
+  setor_cancelarLigar(); if (!L0) return;
+  const lig = setor_ll7([e.lat, e.lng]);
+  const { lados, papeis } = setor_ladosAtuais(L0.kind, L0.id);
+  const auto = setor_ladosAuto(L0.kind, L0.id);
+  const pap = (j) => (auto ? null : papeis[j]);
+  const sent = lados.map((l, j) => { const x = setor_entLado(l, pap(j)); if (j === L0.i) { x.lig = lig; x.res = e.id; } return x; });
+  if (L0.i < 0) { const x = { ll: lig, lig, res: e.id, extra: true }; if (!auto) x.papel = 'E'; sent.push(x); }
+  toast('Ligado ao ' + (e.tipo === 'eta' ? 'ETA ' : '') + e.nome);
   setor_gravarSentido(L0.kind, L0.id, sent);
 }
 function setor_desligarLado(kind, id, i) {
@@ -20433,7 +20475,8 @@ function setor_ligarCardHTML() {
   const nome = L0.kind === 'v' ? (st.G.pecas[L0.id].elem ? st.G.pecas[L0.id].elem.nome : SETOR_ROTULO_OP[st.G.pecas[L0.id].operavel]) : ((st.elems.find(x => x.id === L0.id) || {}).nome || '');
   return '<div class="card" style="padding:10px 12px;margin-bottom:10px;border-left:4px solid #1c7ed6;background:#e7f1fb">' +
     '<b style="font-size:12.5px"><i class="ti ti-link"></i> ' + (L0.i < 0 ? 'Ligar mais um tubo' : 'Religar o lado ' + SETOR_LETRAS[L0.i]) + '</b> — ' + escHtml(nome) +
-    '<div style="font-size:11.5px;margin-top:3px">Clique no mapa, no tubo da rede certa. O app liga na ponta desse tubo mais perto do elemento.</div>' +
+    '<div style="font-size:11.5px;margin-top:3px">Clique no mapa, no tubo da rede certa. O app liga na ponta desse tubo mais perto do elemento.' +
+    (L0.kind === 'v' ? ' Para booster que puxa direto do reservatório (ou recalca para ele), clique no ícone do reservatório ou da ETA.' : '') + '</div>' +
     '<button class="btn sm" style="margin-top:6px" onclick="setor_cancelarLigar()">Cancelar</button></div>';
 }
 // Popups do mapa da Setorização podem ser arrastados pela barrinha do topo, para não cobrir o

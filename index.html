@@ -16891,6 +16891,62 @@ async function vol_leiturasPerto(m, alvos) {
   });
   return out.sort((a, b) => a.t - b.t);
 }
+// Todas as leituras de volume (V) de um macro entre T0 e T1 (mesmo cache de vol_leiturasPerto)
+async function vol_leiturasVIntervalo(m, T0, T1) {
+  const V = vol_estado();
+  const cache = V.cache[m.pontoId] = V.cache[m.pontoId] || {};
+  const dias = [];
+  for (let d = new Date(T0 - 86400e3); d.getTime() <= T1 + 86400e3; d.setDate(d.getDate() + 1)) {
+    dias.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'));
+  }
+  const faltam = dias.filter(d => !(d in cache));
+  const { db, collection, query, where, getDocs } = window.FB;
+  for (let i = 0; i < faltam.length; i += 10) {
+    const lote = faltam.slice(i, i + 10);
+    const snap = await getDocs(query(collection(db, 'leiturasMacro'), where('setor', '==', setorAtual()), where('pontoId', '==', m.pontoId),
+      where('grandeza', '==', 'V'), where('dia', 'in', lote)));
+    lote.forEach(d => { cache[d] = null; });
+    snap.docs.forEach(doc => { const x = doc.data(); cache[x.dia] = { s: x.s || [], v: x.v || [] }; });
+  }
+  const out = [];
+  dias.forEach(d => {
+    const x = cache[d];
+    if (!x) return;
+    const [a, mo, dd] = d.split('-').map(Number);
+    const base = new Date(a, mo - 1, dd).getTime();
+    x.s.forEach((s, i) => out.push({ t: base + s * 1000, v: x.v[i] }));
+  });
+  return out.filter(l => l.t >= T0 && l.t <= T1).sort((a, b) => a.t - b.t);
+}
+// Totalizador PARADO (21/12/2026 — caso ETA São Defende DN300 nova/velha, 26/11 → 03/12): o supervisório
+// continua mandando leituras, mas com o MESMO valor por mais de VOL_PARADO_HORAS. Se depois o totalizador
+// SALTA o que teria passado (≥ 50% do esperado pela vazão média do mês), foi só falha de comunicação e o
+// volume está medido; se volta a subir no ritmo normal, o medidor não registrou → esse tempo vira estimativa.
+const VOL_PARADO_HORAS = 24;
+function vol_trechosParados(leit, tIni, tFim) {
+  const L = leit.filter(l => l.t >= tIni && l.t <= tFim);
+  const runs = [];
+  let i = 0;
+  while (i < L.length) {
+    let j = i;
+    while (j + 1 < L.length && Math.abs(L[j + 1].v - L[i].v) < 0.5) j++;
+    if (j > i && L[j].t - L[i].t >= VOL_PARADO_HORAS * 3600e3) runs.push({ i, j, ini: L[i].t, fim: L[j].t, depois: L[j + 1] || null, valor: L[i].v });
+    i = j + 1;
+  }
+  if (!runs.length || L.length < 2) return [];
+  const total = L[L.length - 1].v - L[0].v;
+  const msParado = runs.reduce((s, r) => s + (r.fim - r.ini), 0);
+  const msFluxo = (L[L.length - 1].t - L[0].t) - msParado;
+  const taxa = msFluxo > 0 ? total / msFluxo : 0;   // m³ por ms, só no tempo em que andou
+  return runs.map(r => {
+    let salto = false;
+    if (r.depois && taxa > 0) {
+      const esperado = taxa * (r.depois.t - r.ini);
+      salto = (r.depois.v - r.valor) >= 0.5 * esperado;
+    }
+    return { ini: r.ini, fim: r.fim, horas: (r.fim - r.ini) / 3600e3, salto };
+  });
+}
 // Valor do totalizador no fechamento T: exato, interpolado (leituras a até 1 h dos dois lados) ou a mais próxima
 function vol_fronteira(leit, T) {
   let lo = 0, hi = leit.length;
@@ -17111,6 +17167,21 @@ async function vol_medirMacroMes(m, mes) {
     if (a && b && b.t > a.t) {
       r.ini = a; r.fim = b; r.medido = b.v - a.v; r.horasMed = (b.t - a.t) / 3600e3;
       if (r.medido < 0 && !m.bidirecional) r.alertas.push('volume negativo — possível troca/zeramento do totalizador');
+      // Totalizador parado: o tempo parado sai do período medido e entra na estimativa
+      try {
+        const tr = vol_trechosParados(await vol_leiturasVIntervalo(m, a.t, b.t), a.t, b.t);
+        tr.forEach(x => {
+          const txt = vol_fmtDataHora(x.ini) + ' → ' + vol_fmtDataHora(x.fim) + ' (' + (x.horas / 24).toFixed(1).replace('.', ',') + ' d)';
+          if (x.salto) r.alertas.push('totalizador sem variação ' + txt + ', depois saltou — falha de comunicação, volume já medido');
+          else r.alertas.push('totalizador parado ' + txt + ' — medidor não registrou, período estimado');
+        });
+        const par = tr.filter(x => !x.salto);
+        if (par.length) {
+          r.parado = par.map(x => ({ ini: x.ini, fim: x.fim, horas: x.horas }));
+          r.horasParado = par.reduce((s, x) => s + x.horas, 0);
+          r.horasMed = Math.max(0, r.horasMed - r.horasParado);
+        }
+      } catch (e) { console.warn('totalizador parado', e); }
     } else r.alertas.push('sem leituras de volume neste mês');
     if (cob) {
       const semDado = vol_diasNoMes(mes) - Object.values(cob.dias || {}).filter(n => n > 0).length;
@@ -17470,7 +17541,7 @@ function vol_renderVolumes() {
     const est = x.estimado ? '<span title="' + escHtml(VOL_METODOS[x.metodo] || x.metodo) + (x.ajustado ? ' (ajustado)' : '') + '">' + vol_fmtM3(sg * x.estimado) + '</span>' : '';
     return '<tr data-det="' + k + '" style="display:' + (V.abertos[k] ? '' : 'none') + ';font-size:11px;color:var(--text2);cursor:pointer;background:var(--bg)" onclick="vol_abrirAjuste(\'' + escHtml(p.macroId) + '\')" title="Clique para ver/ajustar a estimativa">' +
       '<td></td><td style="padding-left:22px"><b style="color:var(--text)">' + (sg < 0 ? '− ' : '+ ') + '</b><span style="color:var(--text3)">' + escHtml(x.municipio || '') + ' —</span> ' + escHtml(x.nome || '') +
-        '<div style="color:var(--text3)">' + escHtml(fonteTxt[x.fonte] || '') + (per ? ' · ' + per : '') + (x.proRata ? ' · lido ' + vol_fmtM3(x.proRata.medidoLido) + ' m³ em ' + x.proRata.diasLidos.toFixed(1).replace('.', ',') + ' d, ajustado ao mês (pró-rata)' : '') + (x.bidirecional ? ' · 2 sentidos (líquido)' : '') + (x.estimado ? ' · est.: ' + escHtml(VOL_METODOS[x.metodo] || x.metodo) + (x.ajustado ? ' (ajustado)' : '') : '') + '</div>' +
+        '<div style="color:var(--text3)">' + escHtml(fonteTxt[x.fonte] || '') + (per ? ' · ' + per : '') + (x.horasParado ? ' · parado ' + (x.horasParado / 24).toFixed(1).replace('.', ',') + ' d (estimado)' : '') + (x.proRata ? ' · lido ' + vol_fmtM3(x.proRata.medidoLido) + ' m³ em ' + x.proRata.diasLidos.toFixed(1).replace('.', ',') + ' d, ajustado ao mês (pró-rata)' : '') + (x.bidirecional ? ' · 2 sentidos (líquido)' : '') + (x.estimado ? ' · est.: ' + escHtml(VOL_METODOS[x.metodo] || x.metodo) + (x.ajustado ? ' (ajustado)' : '') : '') + '</div>' +
         (al.length ? '<div style="color:var(--amber)"><i class="ti ti-alert-triangle"></i> ' + al.map(escHtml).join(' · ') + '</div>' : '') + '</td>' +
       vol_celNum(x.medido != null ? sg * x.medido : null) +
       '<td style="text-align:right;white-space:nowrap;color:var(--amber)">' + (est || (x.situacao === 'sem dado' ? '' : '—')) + '</td>' +

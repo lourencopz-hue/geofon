@@ -17711,8 +17711,12 @@ function vol_renderVolumes() {
       grupo('Exportado', e.exportado, e.E, 'var(--red)', 'E', e.k) +
       '<tr style="background:var(--bg2)"><td style="font-weight:700">Disponibilizado</td><td style="font-size:11px;color:var(--text3)">Produzido + Importado − Exportado' + parcial(e.D) + '</td>' +
         vol_celNum(e.D.med, ';font-weight:700') + vol_celNum(Math.round(e.D.est) ? e.D.est : null, ';font-weight:700;color:var(--amber)') + vol_celNum(e.D.vol, ';font-weight:800' + (e.D.negativo ? ';color:var(--red)' : '')) + '</tr>' +
+      // Volume operacional = 0,5% do disponibilizado (pedido do Lourenço, 21/12/2026)
+      '<tr><td style="font-weight:600;color:var(--text2)">Operacional</td><td style="font-size:11px;color:var(--text3)">' + VOL_OPERACIONAL_PCT.toString().replace('.', ',') + '% do disponibilizado</td>' +
+        vol_celNum(e.D.med == null ? null : e.D.med * VOL_OPERACIONAL_PCT / 100, ';color:var(--text2)') + vol_celNum(Math.round(e.D.est) ? e.D.est * VOL_OPERACIONAL_PCT / 100 : null, ';color:var(--amber)') + vol_celNum(e.D.vol == null ? null : e.D.vol * VOL_OPERACIONAL_PCT / 100, ';font-weight:700') + '</tr>' +
       '</tbody></table></div>').join('') + vol_renderComparativo(R);
 }
+const VOL_OPERACIONAL_PCT = 0.5;   // volume operacional = 0,5% do disponibilizado
 function vol_exportarXLSX() {
   const V = vol_estado(), R = V.resultado;
   if (!R || !R.escopos.length) { toast('Calcule um mês primeiro.'); return; }
@@ -17725,6 +17729,8 @@ function vol_exportarXLSX() {
     add('Captado (bruta)', e.captacao || []); add('Produzido', e.producao); add('Importado', e.importado); add('Exportado', e.exportado);
     if ((e.captacao || []).length) res.push([vol_fmtMes(R.mes), st, e.nome, 'Total captado', '', '', '', n(e.C.vol), n(e.C.med), n(e.C.est), e.C.semDado || '']);
     [['Total produzido', e.P], ['Total importado', e.I], ['Total exportado', e.E], ['Disponibilizado', e.D]].forEach(([g, t]) => res.push([vol_fmtMes(R.mes), st, e.nome, g, '', '', '', n(t.vol), n(t.med), n(t.est), t.semDado || '']));
+    const f = VOL_OPERACIONAL_PCT / 100;
+    res.push([vol_fmtMes(R.mes), st, e.nome, 'Operacional (' + String(VOL_OPERACIONAL_PCT).replace('.', ',') + '% do disponibilizado)', '', '', '', n(e.D.vol * f), n(e.D.med * f), n(e.D.est * f), '']);
   });
   const mac = [['Mês', 'Município', 'Macro', 'Sistema', 'Fonte', 'Início', 'Leitura início', 'Como (início)', 'Fim', 'Leitura fim', 'Como (fim)', 'Dias medidos', 'Medido (m³)', 'Estimado (m³)', 'Método', 'Justificativa', 'Volume (m³)', 'Situação', 'Mesmo mês ano anterior (m³)', 'Alertas']];
   Object.values(R.macros).forEach(x => mac.push([vol_fmtMes(R.mes), x.municipio || '', x.nome, x.sistema || '', ({ supervisorio: 'supervisório', campo: 'leitura de campo', vazao: 'vazão integrada', virtual: 'ponto virtual (micromedido ÷ (1 − IPD))' })[x.fonte] || '', x.ini ? vol_fmtDataHora(x.ini.t) : '', x.ini ? x.ini.v : '', x.ini ? x.ini.modo : '',

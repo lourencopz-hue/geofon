@@ -16581,7 +16581,9 @@ function vol_regrasParecidas(R, ignorar) {
     if (!vol_vigSobrepoe(R, o)) return;
     const onde = vol_ondeConta(o).filter(k => ondeR.includes(k));
     if (!onde.length) return;
-    const comuns = (o.parcelas || []).filter(p => p.macroId && macR.has(p.macroId)).map(p => p.macroId);
+    // mesmo macro com sinal OPOSTO (ex.: − São Bento Baixo em Criciúma→Forquilhinha e + em Criciúma→Nova Veneza)
+    // é repasse de volume entre destinos, não duplicidade — só conta quando o sinal é o mesmo
+    const comuns = (o.parcelas || []).filter(p => p.macroId && macR.get(p.macroId) === (p.sinal < 0 ? -1 : 1)).map(p => p.macroId);
     if (!comuns.length) return;
     const iguais = o.tipo === R.tipo && assin(o) === assin(R) && (o.escopo || '') === (R.escopo || '') &&
       (o.origem || '') === (R.origem || '') && (o.destino || '') === (R.destino || '') && (o.contaEm || '') === (R.contaEm || '');

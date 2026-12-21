@@ -223,6 +223,7 @@ html,body{height:100%;overflow:hidden;background:var(--bg2)}
 /* TABLE */
 .data-table{width:100%;border-collapse:collapse;font-size:12px}
 .data-table th{background:var(--bg2);padding:8px 10px;text-align:left;font-weight:600;font-size:10.5px;color:var(--text2);border-bottom:1px solid var(--border);white-space:nowrap;text-transform:uppercase;letter-spacing:.3px}
+.unid{text-transform:none;letter-spacing:0}   /* unidade nos títulos em maiúsculas: m³, L/s (21/12/2026) */
 .data-table td{padding:8px 10px;border-bottom:1px solid var(--border);color:var(--text);vertical-align:middle}
 .data-table tr:last-child td{border-bottom:none}
 .data-table tr:hover td{background:var(--bg2)}
@@ -17704,7 +17705,7 @@ function vol_renderVolumes() {
     escopos.map(e => '<div style="border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;margin-bottom:10px">' +
       '<div style="font-weight:700;font-size:13.5px;margin-bottom:6px">' + escHtml(e.nome) + '</div>' +
       '<table class="data-table" style="margin:0"><colgroup><col style="width:110px"><col><col style="width:125px"><col style="width:125px"><col style="width:135px"></colgroup>' +
-      '<thead><tr><th></th><th></th><th style="text-align:right">Macromedido (m³)</th><th style="text-align:right">Estimado (m³)</th><th style="text-align:right">Total (m³)</th></tr></thead><tbody>' +
+      '<thead><tr><th></th><th></th><th style="text-align:right">Macromedido (<span class="unid">m³</span>)</th><th style="text-align:right">Estimado (<span class="unid">m³</span>)</th><th style="text-align:right">Total (<span class="unid">m³</span>)</th></tr></thead><tbody>' +
       (e.captacao.length ? grupo('Captado', e.captacao, e.C, '#0d9488', 'C', e.k) + '<tr><td></td><td colspan="4" style="font-size:10.5px;color:var(--text3);padding-top:0">o captado (água bruta) não entra no disponibilizado</td></tr>' : '') +
       grupo('Produzido', e.producao, e.P, 'var(--blue)', 'P', e.k) +
       grupo('Importado', e.importado, e.I, 'var(--green)', 'I', e.k) +
@@ -17910,7 +17911,7 @@ function campo_render() {
       '<label style="font-size:12px">Data<br><input type="date" id="campo-data" style="font-size:12px;padding:4px"></label>' +
       '<label style="font-size:12px">Leitura do totalizador (m³)<br><input type="number" step="any" id="campo-valor" style="font-size:12px;padding:4px;width:170px"></label>' +
       '<button class="btn sm primary" onclick="campo_adicionar()"><i class="ti ti-plus"></i> Lançar</button></div>' : '') +
-    (iv.length ? '<table class="data-table"><thead><tr><th>Data</th><th style="text-align:right">Leitura (m³)</th><th style="text-align:right">Dias</th><th style="text-align:right">Volume no intervalo (m³)</th><th style="text-align:right">Vazão média</th><th>Alertas</th><th></th></tr></thead><tbody>' +
+    (iv.length ? '<table class="data-table"><thead><tr><th>Data</th><th style="text-align:right">Leitura (<span class="unid">m³</span>)</th><th style="text-align:right">Dias</th><th style="text-align:right">Volume no intervalo (<span class="unid">m³</span>)</th><th style="text-align:right">Vazão média</th><th>Alertas</th><th></th></tr></thead><tbody>' +
       [...iv].reverse().map(r => '<tr><td>' + r.data.split('-').reverse().join('/') + '</td><td style="text-align:right">' + Number(r.valor).toLocaleString('pt-BR') + '</td>' +
         '<td style="text-align:right">' + (r.dias != null ? r.dias.toFixed(0) : '') + '</td><td style="text-align:right">' + (r.volume != null ? vol_fmtM3(r.volume) : '') + '</td>' +
         '<td style="text-align:right">' + (r.q != null ? vol_fmtLs(r.q) : '') + '</td>' +
@@ -18163,7 +18164,7 @@ function lanc_render() {
   // Leituras de campo
   h += '<div class="section-title" style="margin:6px 0">Leituras de campo (' + campo.length + ')</div>';
   if (!campo.length) h += '<p style="font-size:12px;color:var(--text2)">Nenhum macro marcado como "medição por leitura de campo"' + (L.filtro ? ' neste filtro' : '') + '. Marque no Editar do macro.</p>';
-  else h += '<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Macro</th><th>Leitura anterior</th><th>Leitura do fechamento</th><th style="width:140px">Nova: data</th><th style="width:150px">Nova: leitura (m³)</th><th>Conferência</th></tr></thead><tbody>' +
+  else h += '<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Macro</th><th>Leitura anterior</th><th>Leitura do fechamento</th><th style="width:140px">Nova: data</th><th style="width:150px">Nova: leitura (<span class="unid">m³</span>)</th><th>Conferência</th></tr></thead><tbody>' +
     campo.map(m => {
       const ls = [...(m.leiturasCampo || [])].sort((a, b) => a.data.localeCompare(b.data));
       const fech = lanc_leituraFechamento(m, mes);
@@ -18182,7 +18183,7 @@ function lanc_render() {
   h += '<div style="display:flex;align-items:center;gap:8px;margin:12px 0 6px"><div class="section-title" style="margin:0">Pontos virtuais (' + virt.length + ')</div><span style="flex:1"></span>' +
     '<button class="btn sm" onclick="virt_abrir()"><i class="ti ti-plus"></i> Ponto virtual</button></div>';
   if (!virt.length) h += '<p style="font-size:12px;color:var(--text2)">Nenhum ponto virtual' + (L.filtro ? ' neste filtro' : '') + '.</p>';
-  else h += '<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Ponto</th><th>Sistema</th><th style="text-align:right">Mês anterior (m³)</th><th style="width:160px">Micromedido ' + vol_fmtMes(mes) + ' (m³)</th><th style="width:120px">IPD (%)</th><th style="text-align:right">Volume estimado (m³)</th><th></th></tr></thead><tbody>' +
+  else h += '<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Ponto</th><th>Sistema</th><th style="text-align:right">Mês anterior (<span class="unid">m³</span>)</th><th style="width:160px">Micromedido ' + vol_fmtMes(mes) + ' (<span class="unid">m³</span>)</th><th style="width:120px">IPD (%)</th><th style="text-align:right">Volume estimado (<span class="unid">m³</span>)</th><th></th></tr></thead><tbody>' +
     virt.map(m => {
       const l = (m.lancamentos || {})[mes] || {};
       const la = (m.lancamentos || {})[vol_mesMais(mes, -1)];
@@ -18424,7 +18425,7 @@ function vol_renderComparativo(R) {
   if (!lista.length) return '';
   return '<div style="border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;margin-bottom:10px">' +
     '<div style="font-weight:700;font-size:13.5px;margin-bottom:6px">Captado × Produzido por unidade</div>' +
-    '<table class="data-table" style="margin:0"><thead><tr><th>Unidade</th><th style="text-align:right">Captado (m³)</th><th style="text-align:right">Produzido (m³)</th><th style="text-align:right">Diferença (m³)</th><th style="text-align:right">% do captado</th><th>Faixa</th><th>Situação</th></tr></thead><tbody>' +
+    '<table class="data-table" style="margin:0"><thead><tr><th>Unidade</th><th style="text-align:right">Captado (<span class="unid">m³</span>)</th><th style="text-align:right">Produzido (<span class="unid">m³</span>)</th><th style="text-align:right">Diferença (<span class="unid">m³</span>)</th><th style="text-align:right">% do captado</th><th>Faixa</th><th>Situação</th></tr></thead><tbody>' +
     lista.map(u => '<tr><td><b>' + escHtml(u.nome) + '</b> <span style="color:var(--text3);font-size:11px">' + escHtml(u.tipo || '') + '</span>' +
       ((u.estC || u.estP) ? '<div style="font-size:10.5px;color:var(--amber)">envolve volume estimado</div>' : '') + (u.semDado ? '<div style="font-size:10.5px;color:var(--red)">parcial: ' + u.semDado + ' sem dado</div>' : '') + '</td>' +
       vol_celNum(u.C) + vol_celNum(u.P) + vol_celNum(u.dif, u.dif != null && u.dif < 0 ? ';color:var(--red);font-weight:600' : ';font-weight:600') +

@@ -2128,6 +2128,11 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
 </div>
 
 <!-- Modal: Campanha de geofonamento -->
+<div id="modo-bolso" style="display:none;position:fixed;inset:0;background:#000;z-index:2147483000;touch-action:manipulation;user-select:none;-webkit-user-select:none">
+  <div id="modo-bolso-txt" style="position:absolute;left:50%;top:40%;transform:translateX(-50%);color:#3a3a3a;font-size:13px;text-align:center;line-height:1.6;white-space:nowrap;pointer-events:none">
+    <div>GPS gravando</div><div id="modo-bolso-km">—</div><div style="font-size:11px">toque 2 vezes para sair</div>
+  </div>
+</div>
 <div class="modal-overlay" id="modal-campanha">
   <div class="modal" style="max-width:380px">
     <div class="modal-header">
@@ -2177,6 +2182,12 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
         <div style="font-size:18px;font-weight:700;color:var(--purple)" id="campanha-nome-atual">—</div>
         <div style="font-size:12px;color:var(--text2);margin-top:6px" id="campanha-tempo-atual">00:00</div>
         <div style="font-size:11px;color:var(--text2)" id="campanha-distancia-atual">0 m percorridos</div>
+      </div>
+      <button class="btn btn-block" onclick="entrarModoBolso()" style="margin-bottom:8px;background:#111;color:#fff;border-color:#111">
+        <i class="ti ti-device-mobile-off"></i> Modo bolso (tela preta, GPS gravando)
+      </button>
+      <div id="campanha-aviso-tela" style="font-size:11px;color:var(--text2);line-height:1.45;margin:-2px 0 10px;text-align:center">
+        A tela fica acesa durante a campanha. <b>Não desligue a tela pelo botão</b> — o GPS para. Para guardar no bolso, use o Modo bolso.
       </div>
       <button class="btn btn-block" id="btn-pausar-campanha" onclick="alternarPausaCampanha()" style="margin-bottom:8px">
         <i class="ti ti-player-pause"></i> Pausar campanha
@@ -3323,6 +3334,7 @@ function restaurarCampanhaPropria(id, dados) {
     programadaId: dados.programadaOrigemId||null,
     pausada: dados.pausada || false,
     pausadoAcumuladoMs: dados.pausadoAcumuladoMs || 0,
+    semRegistroMs: dados.semRegistroMs || 0,
     // O app ficou fechado: o próximo ponto pode estar longe do último — começa um
     // trecho novo (o salto não conta km nem aparece como linha).
     quebras: (function(){ const q = (dados.quebrasPausa||[]).slice(); const n = pontosDoCampo(dados).length; if (n && !q.includes(n)) q.push(n); return q; })(),
@@ -4510,6 +4522,7 @@ function startGPS() {
       S._gpsSemSinal = false;
       const txt = `${p.coords.latitude.toFixed(6)}, ${p.coords.longitude.toFixed(6)}`;
       setGPSText(txt, `±${S.pos.acc}m`);
+      if (modoBolsoAtivo()) { registrarPontoNaCampanha(); return; }
       sugerirCidadePorGPS();
       registrarPontoNaCampanha();
       atualizarMinhaPosicaoPermanente();
@@ -4818,12 +4831,107 @@ async function efetivamenteIniciarCampanha({ nome, dmc, cidade, programadaId }) 
   campanhaIntervaloRelogio = setInterval(atualizarRelogioCampanha, 1000);
 }
 
+// ================================================================
+// TELA DO CELULAR DURANTE A CAMPANHA (2026-12-21)
+// ================================================================
+const GAP_GPS_CAMPANHA_MS = 90 * 1000;   // sem leitura de GPS por mais que isso = interrupção
+const SALTO_MAX_INTERRUPCAO_M = 300;     // salto maior que isso depois da interrupção não conta km
+let _wakeLockCampanha = null, _pedindoWakeLock = false;
+async function sincronizarWakeLock() {
+  const querAcesa = !!(S.campanhaAtual && !S.campanhaAtual.pausada) && document.visibilityState === 'visible';
+  try {
+    if (querAcesa && !_wakeLockCampanha && !_pedindoWakeLock && navigator.wakeLock && navigator.wakeLock.request) {
+      _pedindoWakeLock = true;
+      _wakeLockCampanha = await navigator.wakeLock.request('screen');
+      _wakeLockCampanha.addEventListener('release', () => { _wakeLockCampanha = null; });
+    } else if (!querAcesa && _wakeLockCampanha) {
+      const w = _wakeLockCampanha; _wakeLockCampanha = null; await w.release();
+    }
+  } catch (e) { /* bateria fraca / navegador sem suporte: segue sem */ }
+  finally { _pedindoWakeLock = false; }
+}
+document.addEventListener('visibilitychange', () => {
+  sincronizarWakeLock();
+  // Ao voltar para a tela, pede uma leitura na hora (não espera o próximo watch)
+  if (document.visibilityState === 'visible' && S.campanhaAtual && navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(p => {
+      S.pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy), ms: Date.now() };
+      registrarPontoNaCampanha();
+    }, () => {}, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+  }
+});
+// Modo bolso: tela preta por cima de tudo, GPS e wake lock seguem; toque duplo sai.
+let _bolsoUltimoToque = 0, _bolsoMoverTimer = null;
+function entrarModoBolso() {
+  if (!S.campanhaAtual) { toast('Inicie uma campanha primeiro'); return; }
+  closeModal('modal-campanha');
+  const el = document.getElementById('modo-bolso');
+  el.style.display = 'block';
+  atualizarTextoModoBolso();
+  sincronizarWakeLock();
+  // move o texto de vez em quando (evita marcar a tela)
+  if (_bolsoMoverTimer) clearInterval(_bolsoMoverTimer);
+  _bolsoMoverTimer = setInterval(() => {
+    const t = document.getElementById('modo-bolso-txt');
+    if (t) t.style.top = (20 + Math.random() * 55) + '%';
+  }, 30000);
+}
+function modoBolsoAtivo() { const el = document.getElementById('modo-bolso'); return !!el && el.style.display === 'block'; }
+function sairModoBolso() {
+  const el = document.getElementById('modo-bolso');
+  const estava = modoBolsoAtivo();
+  if (el) el.style.display = 'none';
+  if (estava && S.pos) { try { atualizarMinhaPosicaoPermanente(); if (S._modoLeaksField === 'proximos') addFieldMarkers(); } catch (e) {} }
+  if (_bolsoMoverTimer) { clearInterval(_bolsoMoverTimer); _bolsoMoverTimer = null; }
+}
+function atualizarTextoModoBolso() {
+  const el = document.getElementById('modo-bolso-km');
+  if (!el || !S.campanhaAtual) return;
+  const d = distanciaEfetivaPercurso(S.campanhaAtual.pontos, S.campanhaAtual.quebras);
+  el.textContent = (S.campanhaAtual.pausada ? 'PAUSADA · ' : '') + (d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(2).replace('.', ',') + ' km');
+}
+(function ligarToqueModoBolso() {
+  const ligar = () => {
+    const el = document.getElementById('modo-bolso');
+    if (!el) return;
+    const toque = (ev) => {
+      ev.preventDefault();
+      const agora = Date.now();
+      if (agora - _bolsoUltimoToque < 450) { _bolsoUltimoToque = 0; sairModoBolso(); }
+      else _bolsoUltimoToque = agora;
+    };
+    el.addEventListener('touchend', toque, { passive: false });
+    el.addEventListener('click', toque);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ligar); else ligar();
+})();
+
 // Adiciona o ponto GPS atual ao trajeto local; o envio ao Firestore acontece
 // periodicamente (salvarCheckpointCampanha), não a cada leitura de GPS.
 function registrarPontoNaCampanha() {
   if (!S.campanhaAtual || !S.pos) return;
+  // Interrupção do GPS (tela apagou / app em segundo plano): o navegador não entrega
+  // leituras. Ao voltar, avisa quanto tempo ficou sem registro (2026-12-21).
+  const agoraMs = Date.now();
+  const ultLeitura = S.campanhaAtual.ultimaLeituraMs;
+  S.campanhaAtual.ultimaLeituraMs = agoraMs;
+  let interrompido = false;
+  if (ultLeitura && !S.campanhaAtual.pausada && agoraMs - ultLeitura > GAP_GPS_CAMPANHA_MS) {
+    interrompido = true;
+    const gap = agoraMs - ultLeitura;
+    S.campanhaAtual.semRegistroMs = (S.campanhaAtual.semRegistroMs || 0) + gap;
+    const min = Math.max(1, Math.round(gap / 60000));
+    toast('⚠️ ' + min + ' min sem GPS (tela apagada)');
+  }
   if (S.campanhaAtual.pausada) return; // pausada: não acumula trajeto novo
   const ultimo = S.campanhaAtual.pontos[S.campanhaAtual.pontos.length - 1];
+  // Depois de uma interrupção: salto longo = trecho novo (não conta km nem desenha a reta);
+  // salto curto conta (considera que o técnico andou por ali).
+  if (interrompido && ultimo && distanciaMetros(ultimo[0], ultimo[1], S.pos.lat, S.pos.lng) > SALTO_MAX_INTERRUPCAO_M) {
+    const n = S.campanhaAtual.pontos.length;
+    S.campanhaAtual.quebras = S.campanhaAtual.quebras || [];
+    if (!S.campanhaAtual.quebras.includes(n)) S.campanhaAtual.quebras.push(n);
+  }
   // Só adiciona se moveu o suficiente (evita acumular pontos idênticos parado no lugar)
   if (ultimo) {
     const dist = distanciaMetros(ultimo[0], ultimo[1], S.pos.lat, S.pos.lng);
@@ -4838,6 +4946,7 @@ async function salvarCheckpointCampanha() {
     await window.FB.setDoc(window.FB.doc(window.FB.db, 'campanhas', S.campanhaAtual.id), {
       pontosStr: JSON.stringify(S.campanhaAtual.pontos),
       quebrasPausa: S.campanhaAtual.quebras || [],
+      semRegistroMs: S.campanhaAtual.semRegistroMs || 0,
       atualizadoEm: window.FB.serverTimestamp()
     }, { merge:true });
   } catch(e) { console.warn('Erro ao salvar checkpoint da campanha:', e); }
@@ -4845,6 +4954,8 @@ async function salvarCheckpointCampanha() {
 
 function atualizarRelogioCampanha() {
   if (!S.campanhaAtual) return;
+  sincronizarWakeLock();
+  if (document.getElementById('modo-bolso')?.style.display === 'block') atualizarTextoModoBolso();
   // Desconta do cronômetro qualquer tempo que já ficou pausado, e o tempo da pausa
   // atual em andamento (se houver) — assim "pausa pro almoço" não conta como trabalho.
   const pausadoAcumuladoMs = S.campanhaAtual.pausadoAcumuladoMs || 0;
@@ -4936,6 +5047,8 @@ async function finalizarCampanha() {
 
   toast('✓ Campanha "' + S.campanhaAtual.nome + '" finalizada');
   S.campanhaAtual = null;
+  sincronizarWakeLock();
+  sairModoBolso();
   closeModal('modal-campanha');
 
   const btn = document.getElementById('btn-campanha');

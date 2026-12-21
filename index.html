@@ -5587,7 +5587,11 @@ function vazamentosDasExecucoes(execs) {
 // Alocação do trajeto por área: { 'cidade::DMC': metros } ('cidade::' = fora de DMC)
 S._alocCache = S._alocCache || {};
 let _alocPreparando = false;
-function chaveAloc(id, e) { return id + ':' + (e.pontosStr || '').length + ':' + (e.quebrasPausa || []).length + ':' + (e.ativa ? 1 : 0); }
+function assinaturaContornosDMC() {
+  const its = (S.leafletLayers.dmc || []).filter(i => !i.removida);
+  return its.filter(i => i._geojson).length + '/' + its.length;
+}
+function chaveAloc(id, e) { return id + ':' + (e.pontosStr || '').length + ':' + (e.quebrasPausa || []).length + ':' + (e.ativa ? 1 : 0) + ':' + assinaturaContornosDMC(); }
 function nomeDaFeatureDMC(ft) { const p = ft.properties || {}; return p.name||p.Name||p.Nome||p.nome||p.DMC||p.dmc||p.NOME||p.Descricao||p.descricao||p.Label||p.label||''; }
 function poligonosDMCCarregados() {
   const out = [];
@@ -5606,6 +5610,11 @@ function poligonosDMCCarregados() {
 function alocarExecucao(e, polys) {
   const pts = pontosDoCampo(e), q = new Set(e.quebrasPausa || []), res = {};
   const cidE = cidadeEfetivaCampanha(e);
+  // DMC da campanha sem contorno carregado: o que não cair em nenhum contorno fica com ele
+  const dmcCampObj = e.dmc ? dmcObjPorNome(cidE, e.dmc) : null;
+  const dmcCamp = dmcCampObj ? dmcCampObj.nome : (e.dmc || '');
+  const campTemContorno = !dmcCamp || polys.some(pg => pg.cidade === cidE && (pg.dmc === dmcCamp || nomesDMCBatem(pg.dmc, dmcCamp)));
+  const chaveFora = cidE + '::' + (campTemContorno ? '' : dmcCamp);
   let ultimo = null;
   for (let i = 1; i < pts.length; i++) {
     if (q.has(i)) continue;
@@ -5618,16 +5627,24 @@ function alocarExecucao(e, polys) {
     if (ultimo && testar(ultimo)) achou = ultimo;
     else for (const pg of polys) if (pg !== ultimo && testar(pg)) { achou = pg; break; }
     ultimo = achou;
-    const k = achou ? achou.cidade + '::' + achou.dmc : cidE + '::';
+    const k = achou ? achou.cidade + '::' + achou.dmc : chaveFora;
     res[k] = (res[k] || 0) + d;
   }
   return res;
 }
 async function prepararAlocacoesCampanhas() {
   if (_alocPreparando || typeof turf === 'undefined') return;
-  const execs = Object.entries(S.campanhasTodas || {}).filter(([id, e]) => !e.programada && pontosDoCampo(e).length >= 2 && !S._alocCache[chaveAloc(id, e)]);
-  if (!execs.length) return;
+  // Contornos ainda não chegaram (logo depois do login): não calcula — fica com o DMC da
+  // campanha — e tenta de novo daqui a pouco.
+  if (!(S.leafletLayers.dmc || []).some(i => !i.removida)) {
+    clearTimeout(prepararAlocacoesCampanhas._t);
+    prepararAlocacoesCampanhas._t = setTimeout(() => { const pn = document.getElementById('campanhas-pc'); if (pn && pn.style.display !== 'none') renderCampanhasProgramadasDesktop(); }, 3000);
+    return;
+  }
+  const precisa = Object.entries(S.campanhasTodas || {}).filter(([id, e]) => !e.programada && pontosDoCampo(e).length >= 2 && !S._alocCache[chaveAloc(id, e)]);
+  if (!precisa.length) return;
   _alocPreparando = true;
+  const execs = precisa;
   try {
     const bbs = execs.map(([id, e]) => bboxDosPontos(pontosDoCampo(e)));
     for (const item of (S.leafletLayers.dmc || [])) {
@@ -5636,10 +5653,10 @@ async function prepararAlocacoesCampanhas() {
       try { await garantirGeometriaCarregada(item); } catch (e) {}
     }
     const polys = poligonosDMCCarregados();
-    execs.forEach(([id, e]) => { S._alocCache[chaveAloc(id, e)] = alocarExecucao(e, polys); });
+    if (polys.length) execs.forEach(([id, e]) => { S._alocCache[chaveAloc(id, e)] = alocarExecucao(e, polys); });
   } catch (e) { console.warn('Alocação por área falhou:', e); }
   finally { _alocPreparando = false; }
-  renderCampanhasProgramadasDesktop();
+  if (execs.some(([id, e]) => S._alocCache[chaveAloc(id, e)])) renderCampanhasProgramadasDesktop();
 }
 function alocacaoDe(e) { return (e && e.id) ? (S._alocCache[chaveAloc(e.id, e)] || null) : null; }
 // km (metros) por área de uma lista de execuções; sem alocação calculada, tudo vai para a área da campanha

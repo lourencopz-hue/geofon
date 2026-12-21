@@ -294,24 +294,37 @@ service cloud.firestore {
         && macroPerfil().role in ['admin', 'supervisor']
         && macroPerfil().get('setor', 'SEPES') == setor;
     }
+    // Testadores da Macromedição (lista em meta/modulos → macromedicao.testadores, gravada pela
+    // DIPEO em Usuários → Situação dos módulos): acesso completo à Macromedição do PRÓPRIO setor,
+    // qualquer papel aprovado, enquanto o módulo estiver em desenvolvimento (21/12/2026).
+    // NÃO vale para a Setorização (que continua só com macroPodeAcessar).
+    function macroTestador(setor) {
+      return naoSouPendente()
+        && macroPerfil().get('setor', 'SEPES') == setor
+        && get(/databases/$(database)/documents/meta/modulos).data.get('macromedicao', {}).get('situacao', 'dev') != 'liberado'
+        && request.auth.token.email.lower() in get(/databases/$(database)/documents/meta/modulos).data.get('macromedicao', {}).get('testadores', []);
+    }
+    function macroAcesso(setor) {
+      return macroPodeAcessar(setor) || macroTestador(setor);
+    }
     match /macros/{id} {
-      allow read: if macroPodeAcessar(resource.data.setor);
-      allow create, update: if macroPodeAcessar(request.resource.data.setor);
+      allow read: if macroAcesso(resource.data.setor);
+      allow create, update: if macroAcesso(request.resource.data.setor);
       allow delete: if false;
     }
     match /sistemasAbast/{id} {
-      allow read: if macroPodeAcessar(resource.data.setor);
-      allow create, update: if macroPodeAcessar(request.resource.data.setor);
+      allow read: if macroAcesso(resource.data.setor);
+      allow create, update: if macroAcesso(request.resource.data.setor);
       allow delete: if false;
     }
     match /leiturasMacro/{id} {
-      allow read: if macroPodeAcessar(resource.data.setor);
-      allow create, update: if macroPodeAcessar(request.resource.data.setor);
+      allow read: if macroAcesso(resource.data.setor);
+      allow create, update: if macroAcesso(request.resource.data.setor);
       allow delete: if false;
     }
     match /macroConfig/{setorId} {
-      allow read: if macroPodeAcessar(setorId);
-      allow create, update: if macroPodeAcessar(setorId) && request.resource.data.setor == setorId;
+      allow read: if macroAcesso(setorId);
+      allow create, update: if macroAcesso(setorId) && request.resource.data.setor == setorId;
       allow delete: if false;
     }
 
@@ -323,13 +336,13 @@ service cloud.firestore {
     }
 
     match /regrasVolume/{id} {
-      allow read: if macroPodeAcessar(resource.data.setor);
-      allow create, update: if macroPodeAcessar(request.resource.data.setor);
+      allow read: if macroAcesso(resource.data.setor);
+      allow create, update: if macroAcesso(request.resource.data.setor);
       allow delete: if false;
     }
     match /volumesMensais/{id} {
-      allow read: if macroPodeAcessar(resource.data.setor);
-      allow create, update: if macroPodeAcessar(request.resource.data.setor);
+      allow read: if macroAcesso(resource.data.setor);
+      allow create, update: if macroAcesso(request.resource.data.setor);
       allow delete: if false;
     }
   }

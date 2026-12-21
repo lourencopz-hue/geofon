@@ -339,6 +339,36 @@ await caso('modelo: admin SEPEN criar serviço com setor SEPES', N, () => setDoc
 await caso('modelo: técnico SEPES ler tipo do SEPES (próprio)', S, () => getDoc(doc(db(tecS), 'tiposVazamento', 'tS')));
 await caso('modelo: admin SEPES ler tipo do SEPEN', N, () => getDoc(doc(db(adminS), 'tiposVazamento', 'SEPEN_tS')));
 
+// ---------- TESTADORES DA MACROMEDIÇÃO (21/12/2026) ----------
+await env.withSecurityRulesDisabled(async (ctx) => {
+  const f = ctx.firestore();
+  await setDoc(doc(f, 'meta', 'modulos'), { macromedicao: { situacao: 'dev', testadores: ['tec@casan.com.br', 'adminn@casan.com.br'] }, setorizacao: { situacao: 'dev', testadores: [] } });
+  await setDoc(doc(f, 'macros', 'mN'), { setor: 'SEPEN', nome: 'X' });
+  await setDoc(doc(f, 'volumesMensais', 'SEPES__F_2026-11'), { setor: 'SEPES', fechado: false });
+  await setDoc(doc(f, 'setorizacao', 's1'), { setor: 'SEPES' });
+});
+await caso('MT técnico testador: ler macro do próprio setor', S, () => getDoc(doc(db(tecS), 'macros', 'm1')));
+await caso('MT técnico testador: editar macro do próprio setor', S, () => setDoc(doc(db(tecS), 'macros', 'm1'), { setor: 'SEPES', obs: 'teste MT' }, { merge: true }));
+await caso('MT técnico testador: gravar regra de volume', S, () => setDoc(doc(db(tecS), 'regrasVolume', 'SEPES_r1'), { setor: 'SEPES', nome: 'R1' }));
+await caso('MT técnico testador: fechar mês', S, () => setDoc(doc(db(tecS), 'volumesMensais', 'SEPES__F_2026-11'), { setor: 'SEPES', fechado: true }, { merge: true }));
+await caso('MT técnico testador: gravar macroConfig do setor', S, () => setDoc(doc(db(tecS), 'macroConfig', 'SEPES'), { setor: 'SEPES', unidades: ['MT'] }));
+await caso('MT técnico testador: gravar macro com setor SEPEN', N, () => setDoc(doc(db(tecS), 'macros', 'mx'), { setor: 'SEPEN', nome: 'X' }));
+await caso('MT técnico testador: ler macro do SEPEN', N, () => getDoc(doc(db(tecS), 'macros', 'mN')));
+await caso('MT técnico testador: NÃO ganha a Setorização', N, () => setDoc(doc(db(tecS), 'setorizacao', 's1'), { setor: 'SEPES', x: 1 }, { merge: true }));
+await caso('MT técnico testador: apagar macro', N, () => deleteDoc(doc(db(tecS), 'macros', 'm1')));
+await caso('MT técnico NÃO testador: ler macro', N, () => getDoc(doc(db(tecS2), 'macros', 'm1')));
+await caso('MT admin SEPEN testador: ler macro do SEPES', N, () => getDoc(doc(db(adminN), 'macros', 'm1')));
+await caso('MT admin SEPEN testador: ler macro do SEPEN', S, () => getDoc(doc(db(adminN), 'macros', 'mN')));
+await caso('MT pendente: ler macro', N, () => getDoc(doc(db(pend), 'macros', 'm1')));
+await env.withSecurityRulesDisabled(async (ctx) => {
+  await setDoc(doc(ctx.firestore(), 'meta', 'modulos'), { macromedicao: { situacao: 'liberado', testadores: ['tec@casan.com.br'] } });
+});
+await caso('MT módulo liberado: técnico (ex-testador) ler macro', N, () => getDoc(doc(db(tecS), 'macros', 'm1')));
+await caso('MT módulo liberado: supervisor ler macro (normal)', S, () => getDoc(doc(db(supS), 'macros', 'm1')));
+await env.withSecurityRulesDisabled(async (ctx) => { await deleteDoc(doc(ctx.firestore(), 'meta', 'modulos')); });
+await caso('MT sem meta/modulos: técnico ler macro', N, () => getDoc(doc(db(tecS), 'macros', 'm1')));
+await caso('MT sem meta/modulos: supervisor ler macro', S, () => getDoc(doc(db(supS), 'macros', 'm1')));
+
 console.log(`\n${ok} casos OK, ${falhas.length} falharam`);
 falhas.forEach(f => console.log('  ✗ ' + f));
 await env.cleanup();

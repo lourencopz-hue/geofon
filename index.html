@@ -15290,8 +15290,18 @@ const MACRO_CAMPOS_GEOFON = ['cidadeId', 'bidirecional', 'obs', 'apelidos'];
 function macroVisivel() {
   return moduloPodeUsar('macromedicao') || temRecurso(RECURSO_MACRO);
 }
+// Testadores da Macromedição (Usuários → Situação dos módulos), enquanto o módulo estiver
+// "Em desenvolvimento": veem e usam o módulo COMPLETO, como o admin, mesmo sendo supervisor
+// ou técnico (pedido do Lourenço em 21/12/2026 — teste de rzmartins e lzanette). O banco
+// confere a mesma lista (firestore.rules → macroTestador). Ao liberar o módulo, volta ao normal.
+function macro_souTestador() {
+  const i = moduloInfo('macromedicao');
+  if (i.situacao === 'liberado') return false;
+  const eu = String(S.user?.email || '').toLowerCase();
+  return !!eu && i.testadores.some(e => String(e).trim().toLowerCase() === eu);
+}
 function macro_podeImportar() {
-  return S.userDoc?.role === 'admin' || souDIPEO();
+  return S.userDoc?.role === 'admin' || souDIPEO() || macro_souTestador();
 }
 // Admin edita tudo; supervisor com a chave "Editar Macromedição" nas cidades dele (permissões).
 function macro_podeEditarMacro(m) {
@@ -15300,7 +15310,7 @@ function macro_podeEditarMacro(m) {
 }
 function macro_aplicarVisibilidade() {
   const tab = document.querySelector('[data-tab="macromedicao"]');
-  modulo_marcarAba(tab, S.userDoc?.role === 'tecnico' ? 'oculta' : (macroVisivel() ? 'normal' : 'bloqueada'));
+  modulo_marcarAba(tab, (S.userDoc?.role === 'tecnico' && !macro_souTestador()) ? 'oculta' : (macroVisivel() ? 'normal' : 'bloqueada'));
 }
 
 function macro_estado() {

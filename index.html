@@ -666,11 +666,13 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
         </p>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
           <select id="vol-regras-escopo" onchange="vol_estado().filtroRegras=this.value;vol_renderRegras()" style="font-size:12px;padding:5px"></select>
+          <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer" title="Regras que deixaram de valer (Até (mês) já passou). Continuam valendo para os meses antigos."><input type="checkbox" id="vol-regras-semuso" onchange="vol_estado().mostrarSemUso=this.checked;vol_renderRegras()"> Mostrar regras sem uso (<span id="vol-regras-nsemuso">0</span>)</label>
           <span style="flex:1"></span>
           <span id="vol-regras-botoes">
             <button class="btn sm" onclick="vol_novaRegra('captacao')" title="Água bruta (poços, captações, entrada de ETA)"><i class="ti ti-plus"></i> Captação</button>
             <button class="btn sm" onclick="vol_novaRegra('producao')"><i class="ti ti-plus"></i> Produção</button>
             <button class="btn sm" onclick="vol_novaRegra('transferencia')"><i class="ti ti-plus"></i> Transferência</button>
+            <button class="btn sm" onclick="vol_verificarRepetidas()" title="Procura regras que contam o mesmo macro duas vezes no mesmo total (mesmo produzido, exportado, importado ou captado) em meses que se sobrepõem"><i class="ti ti-copy-check"></i> Verificar regras repetidas</button>
           </span>
         </div>
         <div id="vol-regras-tabela"></div>
@@ -1768,7 +1770,8 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
     <div id="vol-regra-corpo" style="max-height:65vh;overflow:auto;padding-right:4px"></div>
     <div style="display:flex;gap:8px;margin-top:10px">
       <button class="btn primary" style="flex:1;justify-content:center" onclick="vol_salvarRegra()"><i class="ti ti-device-floppy"></i> Salvar</button>
-      <button class="btn" id="btn-vol-regra-excluir" style="color:var(--red)" onclick="vol_excluirRegra()"><i class="ti ti-trash"></i> Excluir</button>
+      <button class="btn" id="btn-vol-regra-semuso" onclick="vol_regraSemUso()" title="A regra deixou de ser usada: informa o último mês em que valeu. Ela some da lista (fica em &quot;Mostrar regras sem uso&quot;) e os meses antigos continuam calculados com ela."><i class="ti ti-archive"></i> Sem uso</button>
+      <button class="btn" id="btn-vol-regra-excluir" style="color:var(--red)" onclick="vol_excluirRegra()" title="Só para regra cadastrada errada ou duplicada"><i class="ti ti-trash"></i> Excluir</button>
       <button class="btn" style="flex:1;justify-content:center;background:var(--bg2)" onclick="closeModal('modal-vol-regra')">Cancelar</button>
     </div>
   </div>
@@ -16548,6 +16551,66 @@ function vol_regraVigente(r, mes) {
   return (!r.vigIni || r.vigIni <= mes) && (!r.vigFim || mes <= r.vigFim);
 }
 
+// ---------- Regras repetidas (21/12/2026, pedido do Lourenço — ex.: duas transferências
+// Siderópolis → Criciúma com o mesmo BST022, exportado contado duas vezes)
+// Onde a regra entra na conta: P|escopo (produzido), C|escopo (captado), E|origem (exportado), I|destino (importado)
+function vol_ondeConta(r) {
+  if (r.tipo === 'producao') return r.escopo ? ['P|' + r.escopo] : [];
+  if (r.tipo === 'captacao') return r.escopo ? ['C|' + r.escopo] : [];
+  const k = [], c = r.contaEm || 'ambos';
+  if (r.origem && !r.origem.startsWith('X:') && c !== 'destino') k.push('E|' + r.origem);
+  if (r.destino && !r.destino.startsWith('X:') && c !== 'origem') k.push('I|' + r.destino);
+  return k;
+}
+function vol_rotuloOnde(k) {
+  const [t, e] = [k.slice(0, 1), k.slice(2)];
+  return ({ P: 'Produzido de ', C: 'Captado de ', E: 'Exportado de ', I: 'Importado por ' }[t] || '') + vol_nomeEscopo(e, true);
+}
+function vol_vigSobrepoe(a, b) {
+  return (!a.vigIni || !b.vigFim || a.vigIni <= b.vigFim) && (!b.vigIni || !a.vigFim || b.vigIni <= a.vigFim);
+}
+// Compara a regra R com as demais. Devolve [{ outra, iguais, macros:[nomes], onde:[rótulos] }]
+function vol_regrasParecidas(R, ignorar) {
+  const M = macro_estado();
+  const ondeR = vol_ondeConta(R);
+  const macR = new Map((R.parcelas || []).filter(p => p.macroId).map(p => [p.macroId, p.sinal < 0 ? -1 : 1]));
+  const assin = r => (r.parcelas || []).filter(p => p.macroId).map(p => (p.sinal < 0 ? '-' : '+') + p.macroId).sort().join(',');
+  const out = [];
+  (M.regras || []).forEach(o => {
+    if (o.excluida || (ignorar || []).includes(o._id)) return;
+    if (!vol_vigSobrepoe(R, o)) return;
+    const onde = vol_ondeConta(o).filter(k => ondeR.includes(k));
+    if (!onde.length) return;
+    const comuns = (o.parcelas || []).filter(p => p.macroId && macR.has(p.macroId)).map(p => p.macroId);
+    if (!comuns.length) return;
+    const iguais = o.tipo === R.tipo && assin(o) === assin(R) && (o.escopo || '') === (R.escopo || '') &&
+      (o.origem || '') === (R.origem || '') && (o.destino || '') === (R.destino || '') && (o.contaEm || '') === (R.contaEm || '');
+    out.push({ outra: o, iguais, macros: [...new Set(comuns)].map(id => (M.macros.find(m => m._id === id) || { nome: id }).nome), onde: onde.map(vol_rotuloOnde) });
+  });
+  return out;
+}
+function vol_vigTexto(r) { return (r.vigIni ? vol_fmtMes(r.vigIni) : 'sempre') + ' a ' + (r.vigFim ? vol_fmtMes(r.vigFim) : 'sem fim'); }
+// Todos os pares repetidos da lista de regras (cada par uma vez só)
+function vol_paresRepetidos() {
+  const M = macro_estado(), vistos = new Set(), pares = [];
+  (M.regras || []).filter(r => !r.excluida).forEach(r => {
+    vol_regrasParecidas(r, [r._id]).forEach(x => {
+      const k = [r._id, x.outra._id].sort().join('|');
+      if (vistos.has(k)) return; vistos.add(k);
+      pares.push({ a: r, b: x.outra, iguais: x.iguais, macros: x.macros, onde: x.onde });
+    });
+  });
+  return pares;
+}
+function vol_verificarRepetidas() {
+  const pares = vol_paresRepetidos();
+  if (!pares.length) { alert('Nenhuma regra repetida.\n\nNenhum macro é contado duas vezes no mesmo total (produzido, captado, exportado ou importado) em meses que se sobrepõem.'); return; }
+  alert('⚠ ' + pares.length + ' par(es) de regras repetidas — o mesmo macro entra duas vezes no mesmo total:\n\n' +
+    pares.map((p, i) => (i + 1) + ') ' + (p.iguais ? 'IGUAIS: ' : '') + '"' + p.a.nome + '" (' + vol_vigTexto(p.a) + ')\n    e "' + p.b.nome + '" (' + vol_vigTexto(p.b) + ')\n    macro: ' + p.macros.join(', ') + ' — em ' + p.onde.join(', ')).join('\n\n') +
+    '\n\nAs regras repetidas ficam marcadas com ⚠ na lista. Para corrigir: exclua uma delas ou ajuste "Até (mês)" de uma para terminar antes da outra começar.');
+  const M = macro_estado(); vol_estado(); M.vol.filtroRegras = ''; vol_renderRegras();
+}
+
 // ---------- Tela: lista de regras
 function vol_renderRegras() {
   const M = macro_estado(); vol_estado();
@@ -16567,18 +16630,30 @@ function vol_renderRegras() {
   if (!M.carregado) { el.innerHTML = ''; return; }
   if (M.erroRegras) { el.innerHTML = '<p style="font-size:12px;color:var(--red)">' + escHtml(M.erroRegras) + '</p>'; return; }
   const f = M.vol.filtroRegras || '';
-  const lista = M.regras.filter(r => !f || r.escopo === f || r.origem === f || r.destino === f)
+  // Sem uso = "Até (mês)" antes do último mês fechado (21/12/2026): some da lista, a não ser que peça para mostrar
+  const mesRef = vol_mesAnteriorAoAtual();
+  const semUso = r => !!(r.vigFim && r.vigFim < mesRef);
+  const nSemUso = M.regras.filter(r => semUso(r) && (!f || r.escopo === f || r.origem === f || r.destino === f)).length;
+  const ns = document.getElementById('vol-regras-nsemuso'); if (ns) ns.textContent = nSemUso;
+  const cb = document.getElementById('vol-regras-semuso'); if (cb) cb.checked = !!M.vol.mostrarSemUso;
+  const lista = M.regras.filter(r => !f || r.escopo === f || r.origem === f || r.destino === f).filter(r => M.vol.mostrarSemUso || !semUso(r))
     .sort((a, b) => ({ captacao: 0, producao: 1, transferencia: 2 }[a.tipo] - { captacao: 0, producao: 1, transferencia: 2 }[b.tipo]) ||
       textoBusca(vol_nomeEscopo(a.escopo || a.origem)).localeCompare(textoBusca(vol_nomeEscopo(b.escopo || b.origem))) ||
       textoBusca(a.nome).localeCompare(textoBusca(b.nome)) || String(a.vigIni).localeCompare(String(b.vigIni)));
   if (!lista.length) {
-    el.innerHTML = '<p style="font-size:12px;color:var(--text2);padding:10px 0">Nenhuma regra ainda. Use <b>+ Produção</b> (ex.: Produzido de Criciúma = AAT 300 velha + AAT 300 nova + AAT 700) ou <b>+ Transferência</b> (ex.: Criciúma → Içara = ICR 252).</p>';
+    el.innerHTML = nSemUso ? '<p style="font-size:12px;color:var(--text2);padding:10px 0">Só há regras sem uso aqui — marque "Mostrar regras sem uso".</p>' : '<p style="font-size:12px;color:var(--text2);padding:10px 0">Nenhuma regra ainda. Use <b>+ Produção</b> (ex.: Produzido de Criciúma = AAT 300 velha + AAT 300 nova + AAT 700) ou <b>+ Transferência</b> (ex.: Criciúma → Içara = ICR 252).</p>';
     return;
   }
   const hoje = vol_mesAnteriorAoAtual();
+  const repet = {};
+  vol_paresRepetidos().forEach(p => {
+    (repet[p.a._id] = repet[p.a._id] || []).push(p.b.nome + ' (' + p.macros.join(', ') + ')');
+    (repet[p.b._id] = repet[p.b._id] || []).push(p.a.nome + ' (' + p.macros.join(', ') + ')');
+  });
   el.innerHTML = unid_renderTabela() + '<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Tipo</th><th>Nome</th><th>De quem / origem → destino</th><th>Parcelas</th><th>Vigência</th><th></th></tr></thead><tbody>' +
     lista.map(r => {
       const ativa = !r.vigFim || r.vigFim >= hoje;
+      const tagSemUso = ativa ? '' : ' <span class="badge" style="font-size:10px;background:var(--bg3,#eee);color:var(--text3)"><i class="ti ti-archive"></i> sem uso desde ' + escHtml(vol_fmtMes(vol_proxMes(r.vigFim))) + '</span>';
       const parc = (r.parcelas || []).map(p => {
         const m = M.macros.find(x => x._id === p.macroId);
         return '<span class="badge ' + (p.sinal < 0 ? 'alta' : 'purple') + '" style="margin:1px;white-space:nowrap">' + (p.sinal < 0 ? '− ' : '+ ') + escHtml(m ? m.nome : '(macro não encontrado)') + '</span>';
@@ -16588,7 +16663,7 @@ function vol_renderRegras() {
         : escHtml(vol_nomeEscopo(r.origem, true)) + ' → ' + escHtml(vol_nomeEscopo(r.destino, true)) +
           (r.contaEm === 'origem' ? ' <span style="font-size:10.5px;color:var(--amber)">(só exportado da origem)</span>' : r.contaEm === 'destino' ? ' <span style="font-size:10.5px;color:var(--amber)">(só importado do destino)</span>' : '');
       return '<tr' + (ativa ? '' : ' style="opacity:.55"') + '><td style="white-space:nowrap">' + (r.tipo === 'producao' ? '<i class="ti ti-droplet"></i> Produção' : r.tipo === 'captacao' ? '<i class="ti ti-droplet-half"></i> Captação' : '<i class="ti ti-arrows-exchange"></i> Transferência') + '</td>' +
-        '<td><b>' + escHtml(r.nome || '') + '</b>' + (r.unidadeId ? '<div style="font-size:10.5px;color:var(--blue)"><i class="ti ti-building-factory-2"></i> ' + escHtml((unid_porId(r.unidadeId) || { nome: '(unidade excluída)' }).nome) + '</div>' : '') + (r.obs ? '<div style="font-size:10.5px;color:var(--text3)">' + escHtml(r.obs) + '</div>' : '') + '</td>' +
+        '<td><b>' + escHtml(r.nome || '') + '</b>' + tagSemUso + (repet[r._id] ? '<div style="font-size:10.5px;color:var(--red)" title="O mesmo macro entra duas vezes no mesmo total"><i class="ti ti-alert-triangle"></i> repetida com: ' + escHtml(repet[r._id].join('; ')) + '</div>' : '') + (r.unidadeId ? '<div style="font-size:10.5px;color:var(--blue)"><i class="ti ti-building-factory-2"></i> ' + escHtml((unid_porId(r.unidadeId) || { nome: '(unidade excluída)' }).nome) + '</div>' : '') + (r.obs ? '<div style="font-size:10.5px;color:var(--text3)">' + escHtml(r.obs) + '</div>' : '') + '</td>' +
         '<td>' + quem + '</td><td style="max-width:420px">' + parc + '</td>' +
         '<td style="white-space:nowrap;font-size:11.5px">' + (r.vigIni ? 'de ' + vol_fmtMes(r.vigIni) : 'desde sempre') + '<br>' + (r.vigFim ? 'até ' + vol_fmtMes(r.vigFim) : 'sem fim') + '</td>' +
         '<td>' + (macro_podeImportar() ? '<button class="btn sm" onclick="vol_abrirRegra(\'' + escHtml(r._id) + '\')" title="Editar"><i class="ti ti-pencil"></i></button> ' +
@@ -16665,6 +16740,7 @@ function vol_renderModalRegra() {
   ['escopo', 'origem', 'destino'].forEach(c => { const s = document.getElementById('vol-regra-' + c); if (s) s.value = R[c] || ''; });
   const fm = document.getElementById('vol-regra-filtroMun'); if (fm) fm.value = R._filtroMun || '';
   document.getElementById('btn-vol-regra-excluir').style.display = R._id ? '' : 'none';
+  document.getElementById('btn-vol-regra-semuso').style.display = R._id && !S._volRegraVersaoDe ? '' : 'none';
 }
 async function vol_mudarUnidade(v) {
   const R = S._volRegra;
@@ -16704,6 +16780,14 @@ async function vol_salvarRegra() {
   if (R.vigIni && R.vigFim && R.vigFim < R.vigIni) erros.push('O fim da vigência é antes do início.');
   if (S._volRegraVersaoDe && !R.vigIni) erros.push('Na nova versão, informe "Vale a partir de".');
   if (erros.length) { alert(erros.join('\n')); return; }
+  {
+    const ign = [R._id, S._volRegraVersaoDe].filter(Boolean);
+    // na nova versão, a anterior termina no mês antes do início desta — não conta como repetida
+    const parecidas = vol_regrasParecidas({ ...R, parcelas }, ign);
+    if (parecidas.length && !confirm('⚠ Já existe regra que conta o mesmo macro no mesmo total, em meses que se sobrepõem:\n\n' +
+        parecidas.map(x => '• ' + (x.iguais ? 'IGUAL: ' : '') + '"' + x.outra.nome + '" (' + vol_vigTexto(x.outra) + ')\n   macro: ' + x.macros.join(', ') + ' — em ' + x.onde.join(', ')).join('\n') +
+        '\n\nSe salvar assim, esse volume entra duas vezes.\nOK = salvar mesmo assim · Cancelar = voltar e corrigir')) return;
+  }
   const { db, doc, setDoc, writeBatch } = window.FB;
   const setor = setorAtual();
   const agora = Date.now();
@@ -16736,10 +16820,32 @@ async function vol_salvarRegra() {
     alert(e && e.code === 'permission-denied' ? 'O banco recusou (permissão). Falta publicar a regra da coleção "regrasVolume" no Firebase Console.' : 'Erro ao salvar: ' + (e.code || e.message));
   }
 }
+// Regra que deixou de ser usada: grava o último mês em que valeu (vigFim) — some da lista, meses antigos intactos
+async function vol_regraSemUso() {
+  const R = S._volRegra, M = macro_estado();
+  if (!R || !R._id) return;
+  const sug = vol_fmtMes(vol_mesAnteriorAoAtual());
+  const resp = prompt('Regra "' + R.nome + '" sem uso.\n\nÚltimo mês em que ela VALEU (MM/AAAA)?\nOs meses até esse continuam calculados com ela; depois ela sai das contas e some da lista.', R.vigFim ? R.vigFim.split('-').reverse().join('/') : sug);
+  if (resp === null) return;
+  const m = String(resp).trim().match(/^(\d{1,2})\/(\d{4})$/);
+  if (!m || +m[1] < 1 || +m[1] > 12) { alert('Use o formato MM/AAAA (ex.: 11/2026).'); return; }
+  const fim = m[2] + '-' + m[1].padStart(2, '0');
+  if (R.vigIni && fim < R.vigIni) { alert('Esse mês é antes do início da regra (' + vol_fmtMes(R.vigIni) + '). Se ela nunca valeu, use Excluir.'); return; }
+  try {
+    const agora = Date.now();
+    await window.FB.setDoc(window.FB.doc(window.FB.db, 'regrasVolume', R._id), { vigFim: fim, atualizadoEm: agora, atualizadoPor: S.user?.email || '' }, { merge: true });
+    const r = M.regras.find(x => x._id === R._id); if (r) { r.vigFim = fim; r.atualizadoEm = agora; }
+    closeModal('modal-vol-regra');
+    S._volRegra = null;
+    vol_estado().resultado = null;
+    toast('Regra marcada sem uso a partir de ' + vol_fmtMes(vol_proxMes(fim)) + '.');
+    macro_render();
+  } catch (e) { alert('Erro ao gravar: ' + (e.code || e.message)); }
+}
 async function vol_excluirRegra() {
   const R = S._volRegra, M = macro_estado();
   if (!R || !R._id) return;
-  if (!confirm('Excluir a regra "' + R.nome + '"?\n\nSe ela só deixou de valer, prefira "Até (mês)" — assim os meses antigos continuam calculados com ela.')) return;
+  if (!confirm('Excluir a regra "' + R.nome + '"?\n\nExcluir é para regra cadastrada ERRADA ou DUPLICADA: ela sai de todos os meses, inclusive os antigos.\nSe ela só deixou de ser usada, cancele e use "Sem uso".')) return;
   try {
     // Exclusão "lógica" (o app não usa deleteDoc): a regra some da lista e dos cálculos
     await window.FB.setDoc(window.FB.doc(window.FB.db, 'regrasVolume', R._id), { excluida: true, atualizadoEm: Date.now(), atualizadoPor: S.user?.email || '' }, { merge: true });

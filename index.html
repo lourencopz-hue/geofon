@@ -551,9 +551,10 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
       <div id="setor-modo-bar"></div>
       <div style="font-size:11px;color:var(--text3);margin-bottom:8px">Áreas calculadas pela rede: a busca sai das origens e para nos registros fechados.</div>
       <div style="display:flex;gap:6px;margin-bottom:8px">
-        <select id="setor-cidade" style="flex:1;padding:7px 10px;font-size:12.5px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)"><option value="">Município com rede...</option></select>
+        <select id="setor-cidade" onchange="setor_renderJuntar()" style="flex:1;padding:7px 10px;font-size:12.5px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--text)"><option value="">Município com rede...</option></select>
         <button class="btn sm primary" onclick="setor_montar()"><i class="ti ti-player-play"></i> Montar</button>
       </div>
+      <div id="setor-juntar" style="margin:-2px 0 8px"></div>
       <input type="file" id="setor-up-elem" accept=".csv,.txt,.xlsx,.xls" multiple style="display:none" onchange="setor_handleArquivosElem(this)">
       <div id="setor-resumo" class="card" style="padding:8px 12px;margin-bottom:10px"></div>
       <div id="setor-corpo"></div>
@@ -18833,7 +18834,60 @@ function setor_abrirAba() {
     mapSetor.on('zoomend moveend', () => setor_desenharLigacoes());
   }
   setTimeout(() => mapSetor.invalidateSize(), 100);
+  setor_renderJuntar();
   setor_render();
+}
+
+// ---- Juntar cidades vizinhas (2026-12-21) ----
+// A rede de um município às vezes continua no cadastro do vizinho (ex.: parte de Içara está no
+// arquivo de Criciúma). "Juntar com" monta as redes juntas: origens, reservatórios, boosters e
+// calibrações de todas entram no cálculo. Cada ajuste continua gravado no município a que a
+// peça pertence (o do tubo mais perto), então vale também quando o vizinho é aberto sozinho.
+function setor_juntarDe(cid) {
+  try { return JSON.parse(localStorage.getItem('geofon_setor_juntar_' + cid) || '[]').filter(x => x && x !== cid); } catch(e) { return []; }
+}
+function setor_cidadesComRede() {
+  const comRede = new Set((S.leafletLayers.redes || []).filter(i => !i.removida && i.cidade).map(i => i.cidade));
+  return S.cidades.filter(c => comRede.has(c.id));
+}
+function setor_renderJuntar() {
+  const el = document.getElementById('setor-juntar'); if (!el) return;
+  const cid = document.getElementById('setor-cidade').value;
+  if (!cid) { el.innerHTML = ''; return; }
+  const sel = setor_juntarDe(cid);
+  const base = S.cidades.find(c => c.id === cid);
+  const dist = (c) => (base && base.coords && c.coords) ? setor_distM(base.coords, c.coords) : Infinity;
+  const outras = setor_cidadesComRede().filter(c => c.id !== cid).sort((a, b) => dist(a) - dist(b));
+  const vizinhas = outras.filter(c => sel.includes(c.id) || dist(c) < 30000);
+  const resto = outras.filter(c => !vizinhas.includes(c));
+  const chk = (c) => '<label style="display:inline-flex;align-items:center;gap:3px;margin:2px 8px 2px 0;white-space:nowrap"><input type="checkbox" style="margin:0"' + (sel.includes(c.id) ? ' checked' : '') + ' onchange="setor_marcarJuntar(\'' + c.id + '\',this.checked)">' + escHtml(c.nome) + '</label>';
+  el.innerHTML = '<details' + (sel.length ? ' open' : '') + ' style="font-size:11.5px"><summary style="cursor:pointer;color:var(--text2)"><i class="ti ti-link"></i> Juntar com outra cidade' + (sel.length ? ': <b>' + sel.map(id => escHtml((S.cidades.find(c => c.id === id) || {}).nome || id)).join(', ') + '</b>' : '') + '</summary>' +
+    '<div style="margin-top:4px;line-height:1.6">' + (vizinhas.length ? vizinhas.map(chk).join('') : '<span style="color:var(--text3)">Nenhuma cidade com rede por perto.</span>') +
+    (resto.length ? '<details style="margin-top:2px"><summary style="cursor:pointer;color:var(--text3)">outras cidades</summary>' + resto.map(chk).join('') + '</details>' : '') +
+    '<div style="font-size:10.5px;color:var(--text3)">Use quando a rede desta cidade continua no cadastro da vizinha. Depois de marcar, clique em Montar.</div></div></details>';
+}
+function setor_marcarJuntar(id, on) {
+  const cid = document.getElementById('setor-cidade').value; if (!cid) return;
+  const sel = new Set(setor_juntarDe(cid));
+  if (on) sel.add(id); else sel.delete(id);
+  try { localStorage.setItem('geofon_setor_juntar_' + cid, JSON.stringify([...sel])); } catch(e) {}
+  setor_renderJuntar();
+}
+// Município de um ponto = o do tubo mais perto (até 50 m); senão, a cidade principal
+function setor_cidDoPonto(ll) {
+  const st = setor_st(), G = st.G;
+  if (!st.extras || !st.extras.length || !G || !st.cidDoFt) return st.cidadeId;
+  const xy = G.proj([ll[1], ll[0]]); let best = null;
+  G.vizinhos(xy, 50).forEach(([k, o, d]) => { if (k === 'e' && (!best || d < best.d)) best = { d, ft: G.tubos[o.tubo].ft }; });
+  return (best && st.cidDoFt.get(best.ft)) || st.cidadeId;
+}
+function setor_cidDaChave(chave, base) {
+  const st = setor_st();
+  if (!st.extras || !st.extras.length) return st.cidadeId;
+  let ll = base && base.ll;
+  if (!ll && chave.startsWith('e_')) { const e = (st.elems || []).find(x => x.id === chave.slice(2)); if (e) ll = [e.lat, e.lng]; }
+  if (!ll && chave.startsWith('p_')) { const v = st.G && st.G.valvulas.find(x => x.calibKey === chave); if (v) ll = v.ll; }
+  return ll ? setor_cidDoPonto(ll) : st.cidadeId;
 }
 
 async function setor_montar() {
@@ -18842,21 +18896,31 @@ async function setor_montar() {
   if (!cidadeId) { toast('Escolha o município'); return; }
   const itens = (S.leafletLayers.redes || []).filter(i => i.cidade === cidadeId && !i.removida);
   if (!itens.length) { toast('Este município não tem rede cadastrada'); return; }
+  const comRede = new Set(setor_cidadesComRede().map(c => c.id));
+  const extras = setor_juntarDe(cidadeId).filter(id => comRede.has(id));
   const info = document.getElementById('setor-resumo');
-  info.innerHTML = '<span style="color:var(--text3)">Carregando a rede...</span>';
-  for (const it of itens) { try { await garantirGeometriaCarregada(it); } catch(e) {} }
-  const features = itens.flatMap(it => (it._geojson && it._geojson.features) || []);
+  info.innerHTML = '<span style="color:var(--text3)">Carregando a rede' + (extras.length ? 's' : '') + '...</span>';
+  const cidDoFt = new WeakMap();
+  const features = [];
+  for (const cid of [cidadeId, ...extras]) {
+    const its = (S.leafletLayers.redes || []).filter(i => i.cidade === cid && !i.removida);
+    for (const it of its) { try { await garantirGeometriaCarregada(it); } catch(e) {} }
+    its.forEach(it => ((it._geojson && it._geojson.features) || []).forEach(ft => { if (ft) { cidDoFt.set(ft, cid); if (ft.properties) cidDoFt.set(ft.properties, cid); features.push(ft); } }));
+  }
   if (!features.length) { info.innerHTML = '<span style="color:var(--red)">Não consegui carregar a geometria desta rede.</span>'; return; }
   await setor_carregarElemDoc();
-  if (st.cidadeId !== cidadeId || !st.doc || st.docFalhou) { // calibração que falhou: tenta ler de novo
+  const chaveJuntar = extras.slice().sort().join(',');
+  if (st.cidadeId !== cidadeId || !st.doc || st.docFalhou || st.chaveJuntar !== chaveJuntar) { // calibração que falhou: tenta ler de novo
     const salvo = setor_lerLocal(cidadeId);
-    await setor_carregarDocCidade(cidadeId);
+    await setor_carregarDocCidade(cidadeId, extras);
+    st.chaveJuntar = chaveJuntar;
     st.cidadeId = cidadeId;
     st.estado = (salvo && salvo.estado) || {};
     st.tol = Object.assign({}, SETOR_TOL_PADRAO, st.doc.tol || {});
     st.origens = st.doc.origens.map(o => Object.assign({}, o));
     st.sel = null; st.relImport = null;
   }
+  st.extras = extras; st.cidDoFt = cidDoFt;
   const t0 = performance.now();
   st.elems = setor_elemsParaRede(features);
   const ins = setor_insercoesElems(features, st.elems);
@@ -18888,6 +18952,11 @@ function setor_ligarOrigens() {
     if (o.tipo !== 'entrada') { const e = importadas.find(e => setor_distM([o.lat, o.lng], [e.lat, e.lng]) < 80); if (e) o.substituida = e.nome; }
     if (o.g >= 0 && !o.substituida) out.push({ id: 'm' + i, nome: o.nome, g: o.g, tipo: o.tipo });
   });
+  Object.entries(st.docsExtra || {}).forEach(([x, dx]) => (dx.origens || []).forEach((o, i) => {
+    const r = setor_grupoMaisProximo(st.G, o.lat, o.lng); if (!r || r.g < 0) return;
+    if (o.tipo !== 'entrada' && importadas.some(e => setor_distM([o.lat, o.lng], [e.lat, e.lng]) < 80)) return;
+    out.push({ id: 'x' + x + '_' + i, nome: o.nome + ' (' + ((S.cidades.find(c => c.id === x) || {}).nome || x) + ')', g: r.g, tipo: o.tipo, vizinha: x });
+  }));
   importadas.forEach(e => e.lados.forEach((l, i) => {
     const p = (e.papeis || [])[i];
     if (p === 'S' || p === 'ES') out.push({ id: 'e_' + e.id + '_' + i, nome: e.nome, g: l.g, tipo: e.tipo, elemId: e.id });
@@ -19474,8 +19543,18 @@ function setor_situacaoBanco(r) {
 }
 
 // Documento do município: banco > cópia local > dados antigos (localStorage da Fase 1/2)
-async function setor_carregarDocCidade(cid) {
+async function setor_carregarDocCidade(cid, extras) {
   const st = setor_st();
+  // Vizinhos (Juntar com): cada um com a própria calibração; entram por baixo (a principal vale primeiro)
+  st.docsExtra = {}; st.calibCid = {}; st.gravado = {};
+  let falhouExtra = false;
+  for (const x of (extras || [])) {
+    const rx = await setor_lerBanco(setor_docIdCidade(x));
+    const lx = setor_lerLocalJSON('geofon_setor_doc_' + setor_docIdCidade(x));
+    const dx = rx.ok && rx.dados ? rx.dados : lx;
+    if (!rx.ok && !lx) falhouExtra = true;
+    st.docsExtra[x] = { calib: Object.assign({}, (dx && dx.calib) || {}), origens: ((dx && dx.origens) || []).map(o => Object.assign({}, o)), tol: Object.assign({}, (dx && dx.tol) || {}) };
+  }
   const r = await setor_lerBanco(setor_docIdCidade(cid));
   setor_situacaoBanco(r);
   const local = setor_lerLocalJSON('geofon_setor_doc_' + setor_docIdCidade(cid));
@@ -19487,6 +19566,17 @@ async function setor_carregarDocCidade(cid) {
     d = { calib: {}, origens: (antigo && antigo.origens) || SETOR_ORIGENS_CONHECIDAS[nome] || [], tol: (antigo && antigo.tol) || {} };
   }
   st.doc = { calib: Object.assign({}, d.calib || {}), origens: (d.origens || []).map(o => Object.assign({}, o)), tol: Object.assign({}, d.tol || {}) };
+  Object.keys(st.doc.calib).forEach(k => { st.calibCid[k] = cid; });
+  Object.entries(st.docsExtra).forEach(([x, dx]) => Object.entries(dx.calib).forEach(([k, v]) => { if (!st.doc.calib[k]) { st.doc.calib[k] = v; st.calibCid[k] = x; } }));
+  if (falhouExtra) st.docFalhou = true;
+  // o que já está no banco de cada município (para só gravar quem mudou)
+  [cid, ...Object.keys(st.docsExtra)].forEach(x => { st.gravado[x] = JSON.stringify(setor_calibDaCidade(x)); });
+}
+// Calibração (juntada) que pertence a um município
+function setor_calibDaCidade(cid) {
+  const st = setor_st(), out = {};
+  Object.entries((st.doc && st.doc.calib) || {}).forEach(([k, v]) => { if ((st.calibCid[k] || st.cidadeId || cid) === cid) out[k] = v; });
+  return out;
 }
 async function setor_carregarElemDoc(forcar) {
   const st = setor_st();
@@ -19506,13 +19596,24 @@ function setor_gravarDoc() {
   if (st.docFalhou) { toast('Calibração não lida do banco: o ajuste não foi gravado. Clique em Montar de novo.'); return; }
   st.doc.origens = st.origens.map(o => ({ nome: o.nome, tipo: o.tipo, lat: o.lat, lng: o.lng }));
   st.doc.tol = Object.assign({}, st.tol);
-  const id = setor_docIdCidade(st.cidadeId);
-  const dados = { cidadeId: st.cidadeId, calib: st.doc.calib, origens: st.doc.origens, tol: st.doc.tol };
-  setor_gravarLocalJSON('geofon_setor_doc_' + id, dados);
+  st.calibCid = st.calibCid || {}; st.gravado = st.gravado || {};
+  Object.keys(st.doc.calib).forEach(k => { if (!st.calibCid[k]) st.calibCid[k] = st.cidadeId; });
+  // principal: sempre (origens e tolerâncias); vizinhos: só se a calibração deles mudou
+  const fila = [{ cid: st.cidadeId, dados: { cidadeId: st.cidadeId, calib: setor_calibDaCidade(st.cidadeId), origens: st.doc.origens, tol: st.doc.tol } }];
+  Object.entries(st.docsExtra || {}).forEach(([x, dx]) => {
+    const c = setor_calibDaCidade(x), js = JSON.stringify(c);
+    if (js !== st.gravado[x]) fila.push({ cid: x, dados: { cidadeId: x, calib: c, origens: dx.origens, tol: dx.tol }, js });
+  });
+  fila.forEach(f => setor_gravarLocalJSON('geofon_setor_doc_' + setor_docIdCidade(f.cid), f.dados));
   clearTimeout(st._tGravar);
   st.gravando = true;
   st._tGravar = setTimeout(async () => {
-    const r = await setor_gravarBanco(id, dados);
+    let r = { ok: true };
+    for (const f of fila) {
+      const rr = await setor_gravarBanco(setor_docIdCidade(f.cid), f.dados);
+      if (rr.ok && f.js != null) st.gravado[f.cid] = f.js;
+      if (!rr.ok) r = rr;
+    }
     st.gravando = false; setor_situacaoBanco(r); setor_render();
   }, 600);
 }
@@ -19544,6 +19645,8 @@ function setor_calibGravar(chave, campos, base) {
   const util = r.normal || (r.sentido && r.sentido.length) || r.obs || r.ignorar || r.confirmado || r.sit || (r.pos && r.pos.length) || (r.vinc && r.vinc.length);
   if (!util) delete c[chave];
   else { r.em = new Date().toISOString(); r.por = S.user?.email || ''; c[chave] = r; }
+  st.calibCid = st.calibCid || {};
+  if (!st.calibCid[chave]) st.calibCid[chave] = setor_cidDaChave(chave, r);
   setor_gravarDoc();
 }
 function setor_calibBaseValv(v) {

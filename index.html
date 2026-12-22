@@ -17987,12 +17987,21 @@ async function vol_calcular() {
       const pos = r.parcelas.filter(p => p.sinal > 0 && intsMacro[p.macroId]);
       if (!pos.length) continue;
       if (r.parcelas.length === 1) { operRegras[r._id] = { ...macros[pos[0].macroId].oper, unica: true }; continue; }
-      // Todos os macros da regra com vazão: conta líquida minuto a minuto
-      if (r.parcelas.every(p => seriesMacro[p.macroId])) {
+      // Conta líquida minuto a minuto com os macros que têm série no tempo (vazão ou totalizador do supervisório).
+      // Macro sem série (leitura de campo, ponto virtual) não define quando a unidade opera, mas continua no
+      // volume: a vazão média passa a ser volume macromedido da regra ÷ tempo (22/12/2026 — lavagem do filtro, Palmeira)
+      const comSerie = r.parcelas.filter(p => seriesMacro[p.macroId]);
+      if (comSerie.some(p => p.sinal > 0)) {
         const T0r = vol_alvoFechamento(mes), T1r = vol_alvoFechamento(vol_proxMes(mes));
-        operRegras[r._id] = vol_operLiquida(r.parcelas.map(p => ({ sinal: p.sinal, ...seriesMacro[p.macroId] })), T0r, T1r);
-        const aprox = r.parcelas.filter(p => seriesMacro[p.macroId].aprox).map(p => (macros[p.macroId] || {}).nome || p.macroId);
-        if (aprox.length) operRegras[r._id].aviso = 'vazão pelo totalizador (aprox.): ' + aprox.join(', ');
+        const o = vol_operLiquida(comSerie.map(p => ({ sinal: p.sinal, ...seriesMacro[p.macroId] })), T0r, T1r);
+        const nome = p => (macros[p.macroId] || {}).nome || p.macroId;
+        const avisos = [];
+        const aprox = comSerie.filter(p => seriesMacro[p.macroId].aprox).map(nome);
+        if (aprox.length) avisos.push('vazão pelo totalizador (aprox.): ' + aprox.join(', '));
+        const fora = r.parcelas.filter(p => !seriesMacro[p.macroId]).map(nome);
+        if (fora.length) { avisos.push('sem leituras no tempo (só no volume): ' + fora.join(', ')); o.vazaoLs = null; o.metodo += ' · vazão = volume ÷ tempo'; }
+        if (avisos.length) o.aviso = avisos.join(' · ');
+        operRegras[r._id] = o;
         continue;
       }
       const semVazao = r.parcelas.filter(p => !seriesMacro[p.macroId]).map(p => (macros[p.macroId] || {}).nome || p.macroId);

@@ -17639,7 +17639,22 @@ async function vol_operacaoMacro(m, mes) {
     const o = vol_operPelaVazao(pts, T0, T1, macro_fatorM3h(ap.unidade), vol_paradosConfirmados(m));
     if (o) return { ...o, _serie: { pts, fator: macro_fatorM3h(ap.unidade), parados: vol_paradosConfirmados(m) } };
   }
-  if (macro_temLeitura(m, 'V')) return vol_operPeloTotalizador(await vol_leiturasVIntervalo(m, T0 - 6 * 3600e3, T1 + 6 * 3600e3), T0, T1, vol_paradosConfirmados(m));
+  if (macro_temLeitura(m, 'V')) {
+    const L = await vol_leiturasVIntervalo(m, T0 - 6 * 3600e3, T1 + 6 * 3600e3);
+    const o = vol_operPeloTotalizador(L, T0, T1, vol_paradosConfirmados(m));
+    // Sem vazão: série de vazão tirada do totalizador (Δvolume ÷ Δtempo entre leituras, em L/s), para entrar
+    // na conta líquida das regras com vários macros (22/12/2026 — macro da água de lavagem do filtro, Palmeira)
+    if (o) {
+      const pts = [];
+      for (let i = 0; i < L.length - 1; i++) {
+        const dt = (L[i + 1].t - L[i].t) / 1000;
+        if (dt > 0) pts.push({ t: L[i].t, v: Math.max(0, (L[i + 1].v - L[i].v) * 1000 / dt) });
+      }
+      if (L.length) pts.push({ t: L[L.length - 1].t, v: 0 });
+      return { ...o, _serie: { pts, fator: 3.6, parados: vol_paradosConfirmados(m), aprox: true } };
+    }
+    return o;
+  }
   return null;
 }
 // Regra com vários macros, todos com vazão (22/12/2026): a cada minuto, vazão líquida = Σ(+) − Σ(−) com a
@@ -17976,6 +17991,8 @@ async function vol_calcular() {
       if (r.parcelas.every(p => seriesMacro[p.macroId])) {
         const T0r = vol_alvoFechamento(mes), T1r = vol_alvoFechamento(vol_proxMes(mes));
         operRegras[r._id] = vol_operLiquida(r.parcelas.map(p => ({ sinal: p.sinal, ...seriesMacro[p.macroId] })), T0r, T1r);
+        const aprox = r.parcelas.filter(p => seriesMacro[p.macroId].aprox).map(p => (macros[p.macroId] || {}).nome || p.macroId);
+        if (aprox.length) operRegras[r._id].aviso = 'vazão pelo totalizador (aprox.): ' + aprox.join(', ');
         continue;
       }
       const semVazao = r.parcelas.filter(p => !seriesMacro[p.macroId]).map(p => (macros[p.macroId] || {}).nome || p.macroId);

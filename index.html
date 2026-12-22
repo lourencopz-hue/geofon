@@ -19010,11 +19010,33 @@ function setor_montarGrafo(features, tol, insercoes) {
     if (!best) return;
     p._escolha = best;
     if (best.k === 'e') best.o.fechadaPor = p; // ponta fechada por este cap
+    else best.o._capPre = (best.o._capPre || 0) + 1; // cap encostado na peça ocupa uma saída dela
   });
   // A ponta de um tubo entra numa peça só: a mais perto (empate de até 0,3 m liga as duas).
   // Antes ligava em todas a até 3,5 m e juntava redes paralelas próximas (Içara: PVC DN50 e
   // PEAD DE110 a ~3 m, cada uma com seu tê no cruzamento).
+  // Registro na ponta do tubo, encostado na peça (2026-12-22): a ponta liga no registro e o registro na
+  // peça, e o registro fica entre os dois. Antes a ponta ligava direto no tê e o registro não cortava nada
+  // (Içara, Vila Nova: os 2 registros DN50 da R. Maria Pacheco Luiz não isolavam a área).
+  pecas.forEach(v => {
+    if (!v.operavel || v.operavel === 'descarga') return;
+    let melhor = null;
+    vizinhos(v.xy, tol.r1).forEach(([k, e, dv]) => {
+      if (k !== 'e' || e._valv || dv > tol.r1 || bloqueado(v.xy, e.xy)) return;
+      let o = null, dO = Infinity;
+      vizinhos(e.xy, tol.r1).forEach(([k2, q, d2]) => { if (k2 === 'p' && !q.operavel && !q.terminal && d2 < dO && !bloqueado(e.xy, q.xy)) { o = q; dO = d2; } });
+      if (!o || dv > dO + 1) return;
+      if (Math.hypot(v.xy[0] - o.xy[0], v.xy[1] - o.xy[1]) > tol.r2) return;
+      // o registro fica do lado da ponta (mesma direção a partir da peça)
+      const ax = v.xy[0] - o.xy[0], ay = v.xy[1] - o.xy[1], bx = e.xy[0] - o.xy[0], by = e.xy[1] - o.xy[1];
+      if ((ax * bx + ay * by) / ((Math.hypot(ax, ay) * Math.hypot(bx, by)) || 1) < 0.7) return;
+      if (!melhor || dv < melhor[1]) melhor = [e, dv];
+    });
+    if (melhor) melhor[0]._valv = v;
+  });
+  const filaPontas = [];
   pontas.forEach(e => {
+    if (e._valv) return;
     const cand = [];
     vizinhos(e.xy, Math.max(tol.r0, tol.r1)).forEach(([k, o, d]) => {
       if (k === 'e') { if (o.id > e.id && o.tubo !== e.tubo && d <= tol.r0) { unir(e.id, o.id); e.liga++; o.liga++; LIG(e, o, 'pp', d); } }
@@ -19025,8 +19047,36 @@ function setor_montarGrafo(features, tol, insercoes) {
     // encostada numa curva DN 150).
     if (e.fechadaPor) { const dnT = tubos[e.tubo].dn; for (let i = cand.length - 1; i >= 0; i--) if (!(cand[i][0].dns.length && dnT && setor_dnCompat(cand[i][0].dns, dnT))) { LIG(e, cand[i][0], 'naoCap', cand[i][1]); cand.splice(i, 1); } }
     if (!cand.length) return;
-    const dMin = Math.min(...cand.map(c => c[1]));
-    cand.forEach(([o, d]) => { if (d <= dMin + 0.3) { LIG(e, o, 'ep', d); unir(e.id, E + o.id); e.liga++; o.liga++; if (d === dMin) setor_ocupaPonta(o, e); (e.pecasLig || (e.pecasLig = [])).push(o); } });
+    // peça do mesmo diâmetro até 1,5 m além da mais perto vem primeiro (Içara: tubo DN75 a 0,8 m de uma
+    // curva DN50 tomava a vaga do tubo DN50 e tinha a redução DN100x75 logo ao lado)
+    { const dnT = tubos[e.tubo].dn, dm = Math.min(...cand.map(c => c[1]));
+      const pref = c => (c[0].dns.length && dnT && setor_dnCompat(c[0].dns, dnT) && c[1] <= dm + 1.5) ? 0 : 1;
+      cand.sort((a, b) => (pref(a) - pref(b)) || (a[1] - b[1])); }
+    e._cand = cand; filaPontas.push(e);
+  });
+  // A ponta respeita as saídas da peça (2026-12-22): curva 2, tê 3, cruzeta 4. Peça já completa passa a
+  // vez para a próxima com saída livre (até 3,5 m); sem nenhuma, a ponta fica solta (cadastro a corrigir).
+  // Tubo curto (as duas pontas na mesma peça) não ocupa saída; tubo repetido no mesmo ponto também não.
+  // Ordem: ponta do mesmo diâmetro da peça primeiro, depois a mais perto.
+  const pertoDe = new Map();
+  filaPontas.forEach(e => { const kk = e.tubo + '|' + e._cand[0][0].id; pertoDe.set(kk, (pertoDe.get(kk) || 0) + 1); });
+  filaPontas.forEach(e => { e._curto = pertoDe.get(e.tubo + '|' + e._cand[0][0].id) > 1; });
+  const compatP = (e, o) => { const dn = tubos[e.tubo].dn; return !!(o.dns.length && dn && setor_dnCompat(o.dns, dn)); };
+  filaPontas.sort((a, b) => (compatP(b, b._cand[0][0]) - compatP(a, a._cand[0][0])) || (a._cand[0][1] - b._cand[0][1])).forEach(e => {
+    const cand = e._cand; delete e._cand;
+    const k = Math.round(e.xy[0] * 2) + ',' + Math.round(e.xy[1] * 2);
+    const cheiaP = (o) => {
+      if (e._curto) return false;
+      const sa = setor_saidasPeca(o); if (!isFinite(sa)) return false;
+      if (o._ocP && o._ocP.has(k)) return false;
+      return (o._ocP ? o._ocP.size : 0) + (o._capPre || 0) >= sa;
+    };
+    const livre = cand.filter(([o]) => !cheiaP(o));
+    const iL = livre.length ? cand.indexOf(livre[0]) : cand.length;
+    cand.forEach(([o, d], i) => { if (i < iL && cheiaP(o)) LIG(e, o, 'naoCheia', d); });
+    if (!livre.length) return;
+    const dMin = livre[0][1];
+    livre.forEach(([o, d], i) => { if (Math.abs(d - dMin) <= 0.3) { LIG(e, o, 'ep', d); unir(e.id, E + o.id); e.liga++; o.liga++; if (i === 0) { setor_ocupaPonta(o, e); if (!e._curto) (o._ocP || (o._ocP = new Set())).add(k); } (e.pecasLig || (e.pecasLig = [])).push(o); } });
   });
   // Tubo curto com as duas pontas na mesma peça (ex.: toco de 0,3 m entre o tê e a curva, desenhado
   // colado no tê): um tubo não tem as duas pontas na mesma conexão. A ponta que tiver outra peça
@@ -20829,8 +20879,8 @@ function setor_iconeElem(e) {
 // tracejado), cap/hidrante (laranja), lados dos registros (preto), peças perto que NÃO juntaram
 // (vermelho tracejado), lados religados à mão (azul) e pontas soltas (círculo vermelho).
 const SETOR_LIG_ZOOM = 17;
-const SETOR_LIG_COR = { pp: '#00a651', ep: '#00a651', pc: '#00a651', cap: '#ff8c00', v: '#1a1a1a', nao: '#e00000', naoCap: '#e00000', man: '#1565c0' };
-const SETOR_LIG_NOME = { pp: 'Ponta ↔ ponta', ep: 'Ponta → peça', pc: 'Peça ↔ peça', cap: 'Cap/hidrante fecha', v: 'Lado do registro', nao: 'NÃO juntou (diâmetros diferentes, as duas peças completas)', naoCap: 'NÃO ligou (ponta com cap, peça de outro diâmetro)', man: 'Lado religado à mão' };
+const SETOR_LIG_COR = { pp: '#00a651', ep: '#00a651', pc: '#00a651', cap: '#ff8c00', v: '#1a1a1a', nao: '#e00000', naoCap: '#e00000', naoCheia: '#e00000', man: '#1565c0' };
+const SETOR_LIG_NOME = { pp: 'Ponta ↔ ponta', ep: 'Ponta → peça', pc: 'Peça ↔ peça', cap: 'Cap/hidrante fecha', v: 'Lado do registro', nao: 'NÃO juntou (diâmetros diferentes, as duas peças completas)', naoCap: 'NÃO ligou (ponta com cap, peça de outro diâmetro)', naoCheia: 'NÃO ligou (peça já com todas as saídas ocupadas)', man: 'Lado religado à mão' };
 function setor_descLig(o) {
   const G = setor_st().G;
   if (o.tubo !== undefined && !o.props) { const t = G.tubos[o.tubo]; return 'ponta do tubo' + (t && t.dn ? ' DN ' + t.dn : ' sem DN'); }
@@ -20865,7 +20915,7 @@ function setor_bocaisAbertos() {
   const occ = new Map();
   const chaveDe = (x) => x.props ? 'p' + x.id : 'e' + Math.round(x.xy[0] * 2) + ',' + Math.round(x.xy[1] * 2);
   const add = (p, k) => { if (!p.props || p.operavel) return; if (!occ.has(p)) occ.set(p, new Set()); occ.get(p).add(k); };
-  G.ligs.forEach(([a, b, t]) => { if (t === 'nao' || t === 'naoCap') return; add(a, chaveDe(b)); add(b, chaveDe(a)); });
+  G.ligs.forEach(([a, b, t]) => { if (t === 'nao' || t === 'naoCap' || t === 'naoCheia') return; add(a, chaveDe(b)); add(b, chaveDe(a)); });
   G.pecas.forEach(p => {
     if (p.operavel || p.terminal || p.neutra || p.tipo === 'insercao' || p.g == null) return;
     const cod = String((p.props && (p.props.codigo || p.props.name)) || '');
@@ -20923,7 +20973,7 @@ function setor_desenharLigacoes() {
   const b = mapSetor.getBounds().pad(0.2);
   const km = (d) => (d || 0).toFixed(1).replace('.', ',') + ' m';
   const linha = (a, c, t, html) => {
-    const cor = SETOR_LIG_COR[t], tr = (t === 'pc' || t === 'nao' || t === 'naoCap');
+    const cor = SETOR_LIG_COR[t], tr = (t === 'pc' || t === 'nao' || t === 'naoCap' || t === 'naoCheia');
     const opts = { renderer: st.rendLig, pane: 'paneSetorValv', color: cor, weight: tr ? 3 : 4, opacity: 0.95, dashArray: tr ? '5 4' : null };
     const curto = Math.abs(a[0] - c[0]) < 3.5e-6 && Math.abs(a[1] - c[1]) < 4e-6; // menos de ~0,4 m: bolinha
     const lyr = curto ? L.circleMarker(a, Object.assign(opts, { radius: 4, fillOpacity: 0.9, fillColor: cor, dashArray: null })) : L.polyline([a, c], opts);

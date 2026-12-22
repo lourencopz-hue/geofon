@@ -18964,7 +18964,12 @@ function setor_montarGrafo(features, tol, insercoes) {
   // além da tolerância peça–peça (até 1,6×, 8 m) e ainda separadas: encaixam uma na outra (ex.: tê da
   // rede principal e a curva do ramal desenhados a 5,2 m). Das mais perto para as mais longe.
   const livres = [];
-  const cheia = (x) => (x.nPontas || 0) + (x.nPecas || 0) >= setor_saidasPeca(x);
+  // registro encostado na peça (ligado logo abaixo, como lado dele) também ocupa uma saída
+  pecas.forEach(v => {
+    if (!v.operavel) return;
+    vizinhos(v.xy, tol.r2).forEach(([k, o, d]) => { if (k === 'p' && o !== v && !o.operavel && !o.terminal && !bloqueado(v.xy, o.xy)) o.nValvPre = (o.nValvPre || 0) + 1; });
+  });
+  const cheia = (x) => (x.nPontas || 0) + (x.nPecas || 0) + (x.nValvPre || 0) >= setor_saidasPeca(x);
   const serve = (x) => !x.operavel && !x.terminal && !x.neutra && x.tipo !== 'insercao' && isFinite(setor_saidasPeca(x));
   pecas.forEach(p => {
     if (!serve(p) || cheia(p)) return;

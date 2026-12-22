@@ -696,7 +696,10 @@ hr.section-divider{border:none;border-top:1px solid var(--border);margin:12px 0}
       </div>
 
       <div id="macrosec-sistemas" class="macro-sec config-section-panel" style="max-width:none;display:none">
-        <div class="section-title" style="margin:0 0 6px">Sistemas e municípios atendidos</div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 6px">
+          <div class="section-title" style="margin:0">Sistemas e municípios atendidos</div>
+          <button class="btn sm" id="btn-macro-novo-sistema" onclick="macro_novoSistema()" title="Sistema que não está na planilha Gestão de Ativos (ex.: Cabeçudas, dentro de Laguna)"><i class="ti ti-plus"></i> Novo sistema</button>
+        </div>
         <div id="macro-sistemas-resumo" style="font-size:12px;color:var(--text2);margin-bottom:8px"></div>
         <div id="macro-sistemas-tabela"></div>
       </div>
@@ -16005,6 +16008,8 @@ function macro_abrirAba() {
   if (btn) btn.style.display = macro_podeImportar() ? '' : 'none';
   const btnS = document.getElementById('btn-macro-scada');
   if (btnS) btnS.style.display = macro_podeImportar() ? '' : 'none';
+  const btnNS = document.getElementById('btn-macro-novo-sistema');
+  if (btnNS) btnNS.style.display = macro_podeImportar() ? '' : 'none';
   const btnE = document.getElementById('btn-macro-exportar');
   if (btnE) btnE.style.display = macro_podeImportar() ? '' : 'none';
   // Supervisor (quando a Macromedição for liberada ao setor): só a grade de lançamentos do escopo dele
@@ -16226,8 +16231,38 @@ function macro_renderSistemas() {
         '<td style="text-align:right">' + (cont[s.sid] || 0) + '</td><td>' + mun + '</td>' +
         '<td style="text-align:center"><input type="checkbox"' + (vol_sistemaSazonal(s.sid) ? ' checked' : '') + (macro_podeImportar() ? '' : ' disabled') + ' onchange="vol_alternarSazonal(\'' + escHtml(s._id) + '\',this.checked)" title="Sazonal (ex.: litoral no verão)"></td>' +
         '<td><input type="number" step="0.1" min="0" max="99.9" value="' + (s.ipd ?? '') + '"' + (macro_podeEditarSistema(s) ? '' : ' disabled') + ' onchange="vol_salvarIpdSistema(\'' + escHtml(s._id) + '\',this.value)" style="width:72px;font-size:12px"></td>' +
-        '<td>' + (macro_podeImportar() ? '<button class="btn sm" onclick="macro_abrirSistema(\'' + escHtml(s._id) + '\')"><i class="ti ti-pencil"></i> Municípios</button>' : '') + '</td></tr>';
+        '<td>' + (macro_podeImportar() ? '<button class="btn sm" onclick="macro_abrirSistema(\'' + escHtml(s._id) + '\')"><i class="ti ti-pencil"></i> Municípios</button>' +
+          (s.manual ? ' <button class="btn sm" onclick="macro_renomearSistema(\'' + escHtml(s._id) + '\')" title="Sistema criado no app"><i class="ti ti-forms"></i> Nome</button>' : '') : '') + '</td></tr>';
     }).join('') + '</tbody></table></div>';
+}
+// Sistema criado à mão (22/12/2026 — ex.: Cabeçudas, em Laguna, que não está na Gestão de Ativos).
+// Fica em sistemasAbast com manual:true e código MAN…; a importação da Gestão de Ativos não mexe nele.
+async function macro_novoSistema() {
+  if (!macro_podeImportar()) return;
+  const nome = (prompt('Nome do novo sistema de abastecimento (ex.: Cabeçudas):') || '').trim();
+  if (!nome) return;
+  const M = macro_estado();
+  if (M.sistemas.some(x => textoBusca(x.nome) === textoBusca(nome)) && !confirm('Já existe um sistema chamado "' + nome + '". Criar outro com o mesmo nome?')) return;
+  const sid = 'MAN' + Date.now().toString(36).toUpperCase();
+  const setor = setorAtual(), agora = Date.now();
+  const dados = { sid, nome, setor, cidades: [], superintendencia: '', agencia: '', manual: true, criadoEm: agora, criadoPor: S.user?.email || '' };
+  try {
+    await window.FB.setDoc(window.FB.doc(window.FB.db, 'sistemasAbast', setor + '_' + sid), dados);
+    M.sistemas.push({ _id: setor + '_' + sid, ...dados });
+    macro_render();
+    toast('Sistema "' + nome + '" criado. Marque agora os municípios que ele atende.');
+    macro_abrirSistema(setor + '_' + sid);
+  } catch (e) { alert('Erro ao criar o sistema: ' + (e.code || e.message)); }
+}
+async function macro_renomearSistema(id) {
+  const s = macro_estado().sistemas.find(x => x._id === id);
+  if (!s) return;
+  const nome = (prompt('Nome do sistema:', s.nome) || '').trim();
+  if (!nome || nome === s.nome) return;
+  try {
+    await window.FB.setDoc(window.FB.doc(window.FB.db, 'sistemasAbast', s._id), { nome, editadoEm: Date.now(), editadoPor: S.user?.email || '' }, { merge: true });
+    s.nome = nome; macro_render();
+  } catch (e) { alert('Erro ao salvar: ' + (e.code || e.message)); }
 }
 function macro_abrirSistema(id) {
   const s = macro_estado().sistemas.find(x => x._id === id);

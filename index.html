@@ -19714,7 +19714,7 @@ async function setor_montar() {
   setor_desenharRede();
   setor_recalcular(true);
   setor_salvarLocal();
-  setor_consPreparar(cidadeId).then(() => setor_render());
+  setor_consPreparar(cidadeId).then(() => { setor_render(); return setor_macroPreparar(); }).then(() => setor_render());
 }
 
 // Origens do cálculo = marcadas à mão + reservatórios e ETAs importados (cada tubo de saída
@@ -20190,6 +20190,7 @@ function setor_editarOrigem(i, campo, valor) {
   setor_salvarTudo();
   if (campo === 'tipo') setor_pintar();
   setor_render();
+  if (campo === 'macro' || campo === 'curvaDe') setor_macroPreparar().then(() => setor_render());
 }
 function setor_removerOrigem(i) {
   const st = setor_st();
@@ -20374,7 +20375,7 @@ function setor_gravarDoc() {
   const st = setor_st(); if (!st.cidadeId || !st.doc || !setorPodeCalibrar()) return;
   // Sem ter lido a calibração do banco, gravar apagaria os ajustes de lá
   if (st.docFalhou) { toast('Calibração não lida do banco: o ajuste não foi gravado. Clique em Montar de novo.'); return; }
-  st.doc.origens = st.origens.map(o => ({ nome: o.nome, tipo: o.tipo, lat: o.lat, lng: o.lng }));
+  st.doc.origens = st.origens.map(o => Object.assign({ nome: o.nome, tipo: o.tipo, lat: o.lat, lng: o.lng }, o.macro ? { macro: o.macro } : {}, o.curvaDe ? { curvaDe: o.curvaDe } : {}));
   st.doc.tol = Object.assign({}, st.tol);
   st.calibCid = st.calibCid || {}; st.gravado = st.gravado || {};
   Object.keys(st.doc.calib).forEach(k => { if (!st.calibCid[k]) st.calibCid[k] = st.cidadeId; });
@@ -20422,7 +20423,7 @@ function setor_calibGravar(chave, campos, base) {
   const st = setor_st(); const c = st.doc.calib;
   const r = Object.assign({}, c[chave] || {}, base || {}, campos);
   Object.keys(r).forEach(k => { if (r[k] === undefined || r[k] === null || r[k] === '' || r[k] === false) delete r[k]; });
-  const util = r.normal || (r.sentido && r.sentido.length) || r.obs || r.ignorar || r.confirmado || r.sit || (r.pos && r.pos.length) || (r.vinc && r.vinc.length) || r.res;
+  const util = r.normal || (r.sentido && r.sentido.length) || r.obs || r.ignorar || r.confirmado || r.sit || (r.pos && r.pos.length) || (r.vinc && r.vinc.length) || r.res || r.macro || r.curvaDe;
   if (!util) delete c[chave];
   else { r.em = new Date().toISOString(); r.por = S.user?.email || ''; c[chave] = r; }
   st.calibCid = st.calibCid || {};
@@ -20850,7 +20851,7 @@ function setor_popupElem(eid) {
   if (e.estado === 'ignorado') h += '<div style="color:var(--text2);margin-top:4px">Ignorado na rede.</div>';
   else if (origem) {
     h += '<div style="margin-top:6px;font-size:12px"><b>Tubos ligados</b>' + (e.lados.length && e.lados[0].longe ? ' <small style="color:var(--amber)">(nenhuma ponta de tubo livre a menos de ' + SETOR_RAIO_LADO_RES + ' m; ligado à ponta mais perto)</small>' : '') + '</div>' + setor_htmlLados('e', eid) +
-      '<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin-top:6px;cursor:pointer"><input type="checkbox"' + (e.cal.confirmado ? ' checked' : '') + ' onchange="setor_confirmarElem(\'' + eid + '\',this.checked)"> Sentido conferido (entrada/saída)</label>' + setor_resHTML(e, true);
+      '<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin-top:6px;cursor:pointer"><input type="checkbox"' + (e.cal.confirmado ? ' checked' : '') + ' onchange="setor_confirmarElem(\'' + eid + '\',this.checked)"> Sentido conferido (entrada/saída)</label>' + setor_resHTML(e, true) + setor_macroElemHTML(e);
   } else if (e.estado === 'longe') h += '<div style="color:var(--amber);margin-top:4px">Longe da rede (' + (e.dist != null ? Math.round(e.dist) + ' m' : '?') + ') — não entrou no cálculo.</div>' + setor_htmlCompatElem(e);
   h += '<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin-top:4px;cursor:pointer"><input type="checkbox"' + (e.cal.ignorar ? ' checked' : '') + ' onchange="setor_ignorarElem(\'' + eid + '\',this.checked)"> Ignorar na rede</label></div>';
   L.popup({ offset: [0, -8], autoPan: true }).setLatLng([e.lat, e.lng]).setContent(h).openOn(mapSetor);
@@ -21938,6 +21939,196 @@ function setor_desenharConsumoPts() {
   }
 }
 
+// ---------- C. Macro de cada entrada, padrão horário e macro × consumo (22/12/2026) ----------
+// Vínculo: reservatório/ETA = calib e_<id>.macro (e .curvaDe); origem marcada à mão = origens[i].macro (e .curvaDe).
+// Volume do mês = vol_medirMacroMes (mesmas regras da Macromedição). Curva de 24 h = mediana, por hora, dos dias
+// do mês: pela vazão (valor vale até a próxima leitura) ou, sem vazão, pela diferença do totalizador.
+// Mês = o do consumo importado; sem consumo, o mês anterior.
+const SETOR_CURVA_MIN_DIAS = 10;
+function setor_mesRef() {
+  const c = setor_st().cons; if (c && c.doc && c.doc.ref) return c.doc.ref;
+  const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+}
+async function setor_carregarMacros() {
+  const st = setor_st(); if (st.macros) return st.macros;
+  try {
+    const { db, collection, query, where, getDocs } = window.FB;
+    const snap = await getDocs(query(collection(db, 'macros'), where('setor', '==', setorAtual())));
+    st.macros = snap.docs.map(d => ({ _id: d.id, ...d.data() })); st.macrosErro = '';
+  } catch (e) { st.macros = null; st.macrosErro = e.code || e.message || String(e); }
+  return st.macros;
+}
+function setor_macroDe(pid) { return (setor_st().macros || []).find(m => m.pontoId === pid) || null; }
+function setor_vincDaOrigem(o) {
+  const st = setor_st();
+  if (!o) return {};
+  if (o.elemId) { const c = setor_calibDe('e_' + o.elemId) || {}; return { macro: c.macro || '', curvaDe: c.curvaDe || '' }; }
+  const m = /^m(\d+)$/.exec(String(o.id || '')); const om = m ? st.origens[+m[1]] : null;
+  return om ? { macro: om.macro || '', curvaDe: om.curvaDe || '' } : {};
+}
+function setor_macrosDaComp(c) {
+  const macros = new Set(), curvas = new Set();
+  (c.origens || []).forEach(o => { const v = setor_vincDaOrigem(o); if (v.macro) macros.add(v.macro); if (v.curvaDe) curvas.add(v.curvaDe); });
+  return { macros: [...macros], curvas: [...curvas] };
+}
+function setor_macroOpcoes() {
+  const st = setor_st(), ms = st.macros || [];
+  let bb = null;
+  if (st.G) { bb = [Infinity, Infinity, -Infinity, -Infinity]; st.G.tubos.forEach(t => t.coords.forEach(c => { bb = [Math.min(bb[0], c[1]), Math.min(bb[1], c[0]), Math.max(bb[2], c[1]), Math.max(bb[3], c[0])]; })); }
+  const perto = m => { const c = m.coord; return bb && c && c.lat >= bb[0] - 0.05 && c.lat <= bb[2] + 0.05 && c.lng >= bb[1] - 0.05 && c.lng <= bb[3] + 0.05; };
+  return ms.filter(m => m.cidadeId === st.cidadeId || perto(m)).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+}
+function setor_macroSelHTML(valor, onchange, rotulo, id) {
+  const st = setor_st();
+  if (!st.macros) return '<div style="font-size:11px;color:var(--text3);margin-top:4px">' + (st.macrosErro ? 'Não consegui ler os macros: ' + escHtml(st.macrosErro) : 'Carregando macros…') + '</div>';
+  const ops = setor_macroOpcoes(); const atual = valor && !ops.some(m => m.pontoId === valor) ? setor_macroDe(valor) : null;
+  return '<div style="display:flex;align-items:center;gap:6px;margin-top:4px;font-size:11.5px"><label for="' + id + '" style="flex:0 0 auto">' + rotulo + '</label>' +
+    '<select id="' + id + '" onchange="' + onchange + '" style="flex:1;min-width:0;font-size:11.5px;padding:2px 4px;border:1px solid var(--border);border-radius:4px;background:var(--bg);color:var(--text)">' +
+    '<option value="">—</option>' + (atual ? '<option value="' + escHtml(atual.pontoId) + '" selected>' + escHtml(atual.nome || atual.pontoId) + '</option>' : '') +
+    ops.map(m => '<option value="' + escHtml(m.pontoId) + '"' + (m.pontoId === valor ? ' selected' : '') + '>' + escHtml(m.nome || m.pontoId) + (m.finalidade ? ' · ' + escHtml(m.finalidade) : '') + '</option>').join('') + '</select></div>';
+}
+function setor_macroElemHTML(e) {
+  const c = e.cal || {};
+  return '<div style="margin-top:8px;font-size:11.5px;border-top:1px solid var(--border);padding-top:6px"><b>Macromedidor desta entrada</b>' +
+    setor_macroSelHTML(c.macro || '', "setor_vincMacroElem('" + e.id + "','macro',this.value)", 'Macro', 'setor-macro-elem') +
+    setor_macroSelHTML(c.curvaDe || '', "setor_vincMacroElem('" + e.id + "','curvaDe',this.value)", 'Curva de outro macro', 'setor-curva-elem') +
+    '<div style="font-size:10.5px;color:var(--text3);margin-top:2px">A curva de outro macro só é usada se o desta entrada não tiver leitura por hora.</div></div>';
+}
+function setor_origMacroHTML(o, i) {
+  if (o.tipo !== 'entrada' && o.substituida) return '';
+  return setor_macroSelHTML(o.macro || '', "setor_editarOrigem(" + i + ",'macro',this.value)", 'Macro', 'setor-macro-orig-' + i) +
+    setor_macroSelHTML(o.curvaDe || '', "setor_editarOrigem(" + i + ",'curvaDe',this.value)", 'Curva de outro macro', 'setor-curva-orig-' + i);
+}
+function setor_vincMacroElem(eid, campo, valor) {
+  const st = setor_st(); const e = (st.elems || []).find(x => x.id === eid); if (!e) return;
+  setor_calibGravar('e_' + eid, { [campo]: valor || undefined }, { tipo: e.tipo, nome: e.nome });
+  e.cal = Object.assign({}, e.cal); if (valor) e.cal[campo] = valor; else delete e.cal[campo];
+  setor_macroPreparar().then(() => setor_render());
+}
+function setor_interpTot(pts, T, maxGap) {
+  let lo = 0, hi = pts.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (pts[m].t < T) lo = m + 1; else hi = m; }
+  const b = pts[lo], a = pts[lo - 1];
+  if (b && b.t === T) return b.v;
+  if (!a || !b || b.t - a.t > maxGap) return null;
+  return a.v + (b.v - a.v) * (T - a.t) / (b.t - a.t);
+}
+// Volume (m³) de cada hora do mês: [dia][hora] ou null
+function setor_horasPelaVazao(pts, T0, dias, fator) {
+  if (pts.length < 48) return null;
+  const dts = []; for (let i = 1; i < pts.length; i++) dts.push(pts[i].t - pts[i - 1].t);
+  const gap = Math.max(3600e3, 3 * [...dts].sort((x, y) => x - y)[Math.floor(dts.length / 2)]);
+  const out = []; let k = 0;
+  for (let d = 0; d < dias; d++) {
+    const lin = [];
+    for (let h = 0; h < 24; h++) {
+      const s = new Date(T0).setDate(new Date(T0).getDate() + d) + h * 3600e3, e = s + 3600e3;
+      while (k < pts.length - 1 && pts[k + 1].t <= s) k++;
+      let vol = 0, ok = pts[k] && pts[k].t <= s;
+      for (let j = k; ok && j < pts.length; j++) {
+        const a = pts[j], b = pts[j + 1]; if (a.t >= e) break;
+        if (!b) { ok = false; break; }
+        if (b.t - a.t > gap && a.v * fator > 0.01) { ok = false; break; }
+        const x0 = Math.max(a.t, s), x1 = Math.min(b.t, e);
+        if (x1 > x0) vol += Math.max(0, a.v * fator) * (x1 - x0) / 3600e3;
+      }
+      lin.push(ok ? vol : null);
+    }
+    out.push(lin);
+  }
+  return out;
+}
+function setor_horasPeloTotalizador(pts, T0, dias, bidir) {
+  if (pts.length < 48) return null;
+  const out = [];
+  for (let d = 0; d < dias; d++) {
+    const lin = [];
+    for (let h = 0; h < 24; h++) {
+      const s = new Date(T0).setDate(new Date(T0).getDate() + d) + h * 3600e3;
+      const a = setor_interpTot(pts, s, 2 * 3600e3), b = setor_interpTot(pts, s + 3600e3, 2 * 3600e3);
+      const v = a == null || b == null ? null : b - a;
+      lin.push(v == null || (v < 0 && !bidir) ? null : v);
+    }
+    out.push(lin);
+  }
+  return out;
+}
+function setor_curvaDeHoras(H) {
+  if (!H) return null;
+  const med = [], nd = [];
+  for (let h = 0; h < 24; h++) {
+    const vs = H.map(l => l[h]).filter(v => v != null).sort((a, b) => a - b);
+    nd.push(vs.length); med.push(vs.length ? vs[Math.floor(vs.length / 2)] : null);
+  }
+  if (Math.min(...nd) < SETOR_CURVA_MIN_DIAS) return null;
+  const media = med.reduce((a, b) => a + b, 0) / 24; if (!(media > 0)) return null;
+  return { fatores: med.map(v => v / media), mediaM3h: media, dias: Math.min(...nd) };
+}
+async function setor_macroCalcular(m, mes) {
+  const [y, mo] = mes.split('-').map(Number), T0 = new Date(y, mo - 1, 1).getTime(), T1 = new Date(y, mo, 1).getTime(), dias = new Date(y, mo, 0).getDate();
+  const r = { pontoId: m.pontoId, nome: m.nome, mes };
+  try { const v = await vol_medirMacroMes(m, mes); r.medido = v.medido; r.alertas = v.alertas || []; r.estimado = v.estimado; }
+  catch (e) { r.alertas = ['erro no volume: ' + (e.message || e)]; }
+  try {
+    const ap = macro_apelidoQ(m);
+    if (ap) { const c = setor_curvaDeHoras(setor_horasPelaVazao(await vol_leiturasQ(m, T0, T1 + 3600e3), T0, dias, macro_fatorM3h(ap.unidade))); if (c) { r.curva = c; r.fonteCurva = 'vazão'; } }
+    if (!r.curva && macro_temLeitura(m, 'V')) { const c = setor_curvaDeHoras(setor_horasPeloTotalizador(await vol_leiturasVIntervalo(m, T0, T1), T0, dias, !!m.bidirecional)); if (c) { r.curva = c; r.fonteCurva = 'totalizador'; } }
+  } catch (e) { console.warn('curva do macro', m.pontoId, e); }
+  return r;
+}
+async function setor_macroPreparar() {
+  const st = setor_st(); if (!st.G) return;
+  await setor_carregarMacros();
+  if (!st.macros || !st.R) return;
+  const mes = setor_mesRef(); st.macroRes = st.macroRes || {};
+  const pids = new Set();
+  st.R.comps.forEach(c => { const v = setor_macrosDaComp(c); v.macros.concat(v.curvas).forEach(p => pids.add(p)); });
+  for (const pid of pids) {
+    const k = pid + '|' + mes; if (st.macroRes[k]) continue;
+    const m = setor_macroDe(pid); if (!m) continue;
+    st.macroRes[k] = await setor_macroCalcular(m, mes);
+  }
+}
+function setor_curvaSVG(f) {
+  const w = 132, hh = 30, mx = Math.max(...f, 1.6), bw = w / 24;
+  return '<svg width="' + w + '" height="' + (hh + 10) + '" role="img" aria-label="Curva de 24 horas"><line x1="0" x2="' + w + '" y1="' + (hh - hh / mx) + '" y2="' + (hh - hh / mx) + '" stroke="#adb5bd" stroke-dasharray="2 2"/>' +
+    f.map((v, h) => '<rect x="' + (h * bw + 0.5) + '" y="' + (hh - v * hh / mx) + '" width="' + (bw - 1) + '" height="' + (v * hh / mx) + '" fill="#1c7ed6"><title>' + h + 'h: ' + v.toFixed(2).replace('.', ',') + '</title></rect>').join('') +
+    '<text x="0" y="' + (hh + 9) + '" font-size="8" fill="#868e96">0h</text><text x="' + (w / 2 - 5) + '" y="' + (hh + 9) + '" font-size="8" fill="#868e96">12h</text><text x="' + (w - 14) + '" y="' + (hh + 9) + '" font-size="8" fill="#868e96">23h</text></svg>';
+}
+function setor_macroCardHTML() {
+  const st = setor_st(); if (!st.R) return '';
+  const mes = setor_mesRef(), res = st.macroRes || {};
+  const setores = st.R.comps.filter(c => c.situacao === 'agua');
+  if (!setores.length) return '';
+  let h = '<div class="card" style="padding:10px 12px;margin-bottom:10px;border-left:4px solid #0b7285"><b style="font-size:12.5px"><i class="ti ti-gauge"></i> Macro × consumo por setor (' + setor_refTxt(mes) + ')</b>';
+  if (!st.macros) h += '<div style="font-size:11px;color:var(--text3);margin-top:4px">' + (st.macrosErro ? 'Não consegui ler os macros: ' + escHtml(st.macrosErro) : 'Carregando macros…') + '</div>';
+  setores.forEach(c => {
+    const v = setor_macrosDaComp(c), nome = [...new Set(c.origens.map(o => o.nome))].join(' + ') || 'Setor';
+    const rs = v.macros.map(p => res[p + '|' + mes]).filter(Boolean);
+    const cons = setor_consDeGrupos(c.grupos);
+    h += '<div style="border-top:1px solid var(--border);padding:6px 0;font-size:11.5px"><b>' + escHtml(nome) + '</b>';
+    if (!v.macros.length) { h += '<div style="color:var(--text3)">Sem macro vinculado' + (setor_emCalib() ? ' — escolha no popup do reservatório ou na lista de origens.' : '.') + '</div></div>'; return; }
+    const pend = v.macros.length > rs.length;
+    const vol = rs.reduce((a, r) => a + (r.medido || 0), 0), algum = rs.some(r => r.medido != null);
+    h += '<div style="color:var(--text2)">' + v.macros.map(p => escHtml((setor_macroDe(p) || {}).nome || p)).join(' + ') + '</div>';
+    if (pend) h += '<div style="color:var(--text3)">Calculando…</div>';
+    else {
+      h += '<div>Macromedido: <b>' + (algum ? setor_fmt(vol, 0) + ' m³' : '—') + '</b>' + (cons ? ' · consumo medido: <b>' + setor_fmt(cons.v, 0) + ' m³</b>' : '') + '</div>';
+      if (algum && cons && vol > 0) { const d = vol - cons.v; h += '<div style="color:' + (d >= 0 ? '#b35c00' : 'var(--red)') + '">Diferença: <b>' + setor_fmt(d, 0) + ' m³ (' + setor_fmt(100 * d / vol, 1) + '%)</b>' + (d < 0 ? ' — consumo maior que o macro: conferir entradas ou o mês do consumo' : '') + '</div>'; }
+      if (st.cons && st.cons.doc.ref !== mes) h += '<div style="color:var(--amber)">O consumo importado é de ' + setor_refTxt(st.cons.doc.ref) + '.</div>';
+      rs.forEach(r => { if (r.alertas && r.alertas.length) h += '<div style="font-size:10.5px;color:var(--amber)">' + escHtml(r.nome || '') + ': ' + r.alertas.map(escHtml).join('; ') + '</div>'; });
+      let cv = rs.find(r => r.curva), de = '';
+      if (!cv) { cv = v.curvas.map(p => res[p + '|' + mes]).find(r => r && r.curva); if (cv) de = ' (curva de ' + escHtml(cv.nome || '') + ')'; }
+      if (cv) { const f = cv.curva.fatores, pk = f.indexOf(Math.max(...f)), mn = f.indexOf(Math.min(...f));
+        h += '<div style="display:flex;gap:8px;align-items:center;margin-top:3px">' + setor_curvaSVG(f) + '<div style="font-size:10.5px;color:var(--text2)">Pico ' + setor_fmt(f[pk], 2) + '× às ' + pk + 'h<br>Mínimo ' + setor_fmt(f[mn], 2) + '× às ' + mn + 'h<br><span style="color:var(--text3)">' + (cv.fonteCurva === 'vazão' ? 'pela vazão' : 'pelo totalizador') + ', ' + cv.curva.dias + ' dias' + de + '</span></div></div>'; }
+      else h += '<div style="font-size:10.5px;color:var(--text3)">Sem leitura por hora para montar a curva' + (setor_emCalib() ? ' — escolha "Curva de outro macro".' : '.') + '</div>';
+    }
+    h += '</div>';
+  });
+  return h + '</div>';
+}
+
 function setor_render() {
   const st = setor_st();
   const el = document.getElementById('setor-corpo'); if (!el) return;
@@ -21979,7 +22170,7 @@ function setor_render() {
 
   // Modo Usar: só resumo, Isolar trecho, Sem água pelo fechamento, Descargas abertas e Simulação
   if (!setor_emCalib()) {
-    el.innerHTML = setor_isoCardHTML() + setor_semAguaCardHTML() + setor_consCardHTML() + setor_semOrigemCardHTML() + setor_bocaisCardHTML() + setor_descargasCardHTML() + setor_simCardHTML();
+    el.innerHTML = setor_isoCardHTML() + setor_semAguaCardHTML() + setor_consCardHTML() + setor_macroCardHTML() + setor_semOrigemCardHTML() + setor_bocaisCardHTML() + setor_descargasCardHTML() + setor_simCardHTML();
     setor_desenharSelSemOrigem();
     return;
   }
@@ -22006,12 +22197,12 @@ function setor_render() {
       '<div style="display:flex;gap:4px"><input value="' + escHtml(o.nome) + '" onchange="setor_editarOrigem(' + i + ',\'nome\',this.value)" style="flex:1;padding:3px 6px;font-size:12px;border:1px solid var(--border);border-radius:4px;background:var(--bg);color:var(--text)">' +
       '<button class="btn sm" title="Ver no mapa" onclick="setor_irPara(' + o.lat + ',' + o.lng + ',17)"><i class="ti ti-focus-2"></i></button><button class="btn sm" title="Remover" onclick="setor_removerOrigem(' + i + ')"><i class="ti ti-trash"></i></button></div>' +
       '<select onchange="setor_editarOrigem(' + i + ',\'tipo\',this.value)" style="margin-top:4px;width:100%;padding:3px 6px;font-size:11.5px;border:1px solid var(--border);border-radius:4px;background:var(--bg);color:var(--text)">' +
-      Object.entries(SETOR_TIPOS_ORIGEM).map(([k, n]) => '<option value="' + k + '"' + (o.tipo === k ? ' selected' : '') + '>' + n + '</option>').join('') + '</select>' +
+      Object.entries(SETOR_TIPOS_ORIGEM).map(([k, n]) => '<option value="' + k + '"' + (o.tipo === k ? ' selected' : '') + '>' + n + '</option>').join('') + '</select>' + setor_origMacroHTML(o, i) +
       '<div style="color:' + (o.substituida ? 'var(--amber)' : o.g >= 0 ? 'var(--text3)' : 'var(--red)') + ';margin-top:2px">' + (o.substituida ? 'Não conta: o reservatório/ETA importado "' + escHtml(o.substituida) + '" está no mesmo lugar. Pode remover esta.' : o.g >= 0 ? 'Ligada à rede a ' + Math.round(o.dist) + ' m' : 'Sem tubo a menos de ' + G.tol.rOrigem + ' m — mova a origem') + '</div></div>';
   });
   h += '<div style="font-size:10.5px;color:var(--text3);margin-top:4px">Reservatórios e ETAs importados entram sozinhos (card Elementos). Aqui ficam as entradas de outro sistema e o que não estiver na planilha.</div></div>';
   h += setor_elemCardHTML();
-  h += setor_resCardHTML() + setor_consCardHTML();
+  h += setor_resCardHTML() + setor_consCardHTML() + setor_macroCardHTML();
   h += setor_calibCardHTML();
 
   // Setor selecionado

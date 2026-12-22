@@ -17581,6 +17581,7 @@ function vol_integrarVazao(pts, T0, T1, fator, parados) {
 // acima do limiar (0,1 L/s ou 5% da vazão típica, o maior). Buraco longo com a unidade operando = sem dado.
 // Sem vazão, pelo TOTALIZADOR: intervalos entre leituras em que o volume subiu (aproximado ao passo das leituras).
 const VOL_OPER_LIMIAR_LS = 0.1;
+const VOL_OPER_FORA_MAX_PCT = 10;   // macros sem leituras no tempo acima disso (% do volume da regra) → tempo pouco confiável
 function vol_limiarOperLs(pts, fator) {
   const pos = pts.map(p => p.v * fator / 3.6).filter(v => v > 0).sort((a, b) => a - b);
   const p90 = pos.length ? pos[Math.floor(pos.length * 0.9)] : 0;
@@ -17998,8 +17999,18 @@ async function vol_calcular() {
         const avisos = [];
         const aprox = comSerie.filter(p => seriesMacro[p.macroId].aprox).map(nome);
         if (aprox.length) avisos.push('vazão pelo totalizador (aprox.): ' + aprox.join(', '));
-        const fora = r.parcelas.filter(p => !seriesMacro[p.macroId]).map(nome);
-        if (fora.length) { avisos.push('sem leituras no tempo (só no volume): ' + fora.join(', ')); o.vazaoLs = null; o.metodo += ' · vazão = volume ÷ tempo'; }
+        const foraP = r.parcelas.filter(p => !seriesMacro[p.macroId]);
+        if (foraP.length) {
+          // Proteção (22/12/2026): quanto os macros sem série pesam no volume da regra; acima de 10% o tempo
+          // de operação fica marcado como pouco confiável (ex.: exportação ou captação grande lida em campo)
+          const vabs = p => Math.abs((macros[p.macroId] || {}).volume || 0);
+          const tot = r.parcelas.reduce((a, p) => a + vabs(p), 0);
+          const pct = tot > 0 ? foraP.reduce((a, p) => a + vabs(p), 0) / tot * 100 : 0;
+          const lista = foraP.map(nome).join(', ') + ' — ' + Math.round(pct) + '% do volume';
+          if (pct > VOL_OPER_FORA_MAX_PCT) { avisos.unshift('tempo de operação pouco confiável: sem leituras no tempo ' + lista); o.avisoForte = true; }
+          else avisos.push('sem leituras no tempo (só no volume): ' + lista);
+          o.vazaoLs = null; o.metodo += ' · vazão = volume ÷ tempo';
+        }
         if (avisos.length) o.aviso = avisos.join(' · ');
         operRegras[r._id] = o;
         continue;
@@ -18188,7 +18199,7 @@ function vol_renderVolumes() {
     if (!o) return '<td></td><td></td>';
     const vaz = o.vazaoLs != null ? o.vazaoLs : (o.horas > 0 ? l.med / (o.horas * 3.6) : null);
     return '<td style="text-align:right;white-space:nowrap;font-weight:600" title="' + escHtml(o.vazaoLs != null ? 'pela ' + o.metodo : 'volume macromedido ÷ tempo de operação (união dos macros positivos)') + '">' + vol_fmtVazao(vaz) +
-        (o.aviso ? '<div style="font-size:10px;font-weight:400;color:var(--amber);white-space:normal">' + escHtml(o.aviso) + '</div>' : '') + '</td>' +
+        (o.aviso ? '<div style="font-size:10px;white-space:normal;' + (o.avisoForte ? 'font-weight:700;color:var(--red)' : 'font-weight:400;color:var(--amber)') + '">' + (o.avisoForte ? '<i class="ti ti-alert-triangle"></i> ' : '') + escHtml(o.aviso) + '</div>' : '') + '</td>' +
       '<td style="text-align:right;white-space:nowrap;font-weight:600">' + vol_fmtHorasOper(o, R.horasMes || vol_diasNoMes(R.mes) * 24) + '</td>';
   };
   const vazias = () => temOp ? '<td></td><td></td>' : '';

@@ -19510,6 +19510,7 @@ function setor_trocarModo(calib) {
   if (st.modo && st.modo !== 'isolar') st.modo = '';
   if (!calib && st.inconsVis) { st.inconsVis = false; if (st.camadas) try { mapSetor.removeLayer(st.camadas.incons); } catch(e) {} }
   if (st.G && st.R) { setor_pintar(); setor_desenharLigacoes(); }
+  setor_desenharConsumoPts();
   setor_render();
 }
 // Estado na simulação: A aberto, F fechado, NF "não fecha" (fica aberto), NE "não encontrado"
@@ -19662,6 +19663,7 @@ async function setor_montar() {
   setor_desenharRede();
   setor_recalcular(true);
   setor_salvarLocal();
+  setor_consPreparar(cidadeId).then(() => setor_render());
 }
 
 // Origens do cálculo = marcadas à mão + reservatórios e ETAs importados (cada tubo de saída
@@ -20070,6 +20072,7 @@ function setor_isoCardHTML() {
   if (r.impossivel === 'sem_registro') h += '<div style="font-size:11.5px;color:var(--red);margin-top:4px">Não foi possível isolar só com registros: parte do trecho continua ligada a uma origem. Confira o cadastro perto dele.</div>';
   h += '<div style="font-size:12.5px;margin-top:6px"><b style="color:var(--red)">Fechar ' + r.fechar.length + ' registro' + (r.fechar.length === 1 ? '' : 's') + '</b>' +
        ' · fica sem água: <b>' + formatarExtensao(r.km) + '</b></div>';
+  if (st.cons) { const ca = setor_consDeGrupos(new Set([...(r.perdidos || []), ...iso.grupos])); h += '<div style="font-size:11.5px;color:#1c7ed6"><i class="ti ti-home-2"></i> Ligações afetadas: <b>' + setor_consTxt(ca) + '</b></div>'; }
   if (r.km > kmAlvo + 50) h += '<div style="font-size:11px;color:var(--text2)"><span style="display:inline-block;width:14px;height:6px;background:#fd7e14;opacity:.6;vertical-align:middle;border-radius:2px"></span> inclui ' + formatarExtensao(r.km - kmAlvo) + ' que só recebem água por esse trecho</div>';
   h += setor_listaValvHTML(r.fechar, 'Nenhum registro precisa ser fechado.');
   if (r.jaFechados.length) h += '<div style="font-size:11px;color:var(--text2);margin-top:4px">Já fechados na simulação: ' + r.jaFechados.length + '</div>';
@@ -20368,7 +20371,7 @@ function setor_calibGravar(chave, campos, base) {
   const st = setor_st(); const c = st.doc.calib;
   const r = Object.assign({}, c[chave] || {}, base || {}, campos);
   Object.keys(r).forEach(k => { if (r[k] === undefined || r[k] === null || r[k] === '' || r[k] === false) delete r[k]; });
-  const util = r.normal || (r.sentido && r.sentido.length) || r.obs || r.ignorar || r.confirmado || r.sit || (r.pos && r.pos.length) || (r.vinc && r.vinc.length);
+  const util = r.normal || (r.sentido && r.sentido.length) || r.obs || r.ignorar || r.confirmado || r.sit || (r.pos && r.pos.length) || (r.vinc && r.vinc.length) || r.res;
   if (!util) delete c[chave];
   else { r.em = new Date().toISOString(); r.por = S.user?.email || ''; c[chave] = r; }
   st.calibCid = st.calibCid || {};
@@ -20785,7 +20788,7 @@ function setor_popupElem(eid) {
   if (st.modo === 'ligarLado' && st.ligar && st.ligar.kind === 'v' && (e.tipo === 'reservatorio' || e.tipo === 'eta')) { setor_concluirLigarRes(e); return; }
   if (!setor_emCalib()) {
     st.ladosSel = null;
-    L.popup({ offset: [0, -8] }).setLatLng([e.lat, e.lng]).setContent('<div style="min-width:200px"><b>' + escHtml(e.nome) + '</b><br><small>' + SETOR_ROTULO_ELEM[e.tipo] + (e.sub ? ' · ' + escHtml(e.sub) : '') + '</small><br><small style="color:var(--text3)">' + e.lat.toFixed(6) + ', ' + e.lng.toFixed(6) + '</small></div>').openOn(mapSetor);
+    L.popup({ offset: [0, -8] }).setLatLng([e.lat, e.lng]).setContent('<div style="min-width:200px"><b>' + escHtml(e.nome) + '</b><br><small>' + SETOR_ROTULO_ELEM[e.tipo] + (e.sub ? ' · ' + escHtml(e.sub) : '') + '</small><br><small style="color:var(--text3)">' + e.lat.toFixed(6) + ', ' + e.lng.toFixed(6) + '</small>' + ((e.tipo === 'reservatorio' || e.tipo === 'eta') ? setor_resHTML(e, false) : '') + '</div>').openOn(mapSetor);
     return;
   }
   st.ladosSel = { kind: 'e', id: eid };
@@ -20796,7 +20799,7 @@ function setor_popupElem(eid) {
   if (e.estado === 'ignorado') h += '<div style="color:var(--text2);margin-top:4px">Ignorado na rede.</div>';
   else if (origem) {
     h += '<div style="margin-top:6px;font-size:12px"><b>Tubos ligados</b>' + (e.lados.length && e.lados[0].longe ? ' <small style="color:var(--amber)">(nenhuma ponta de tubo livre a menos de ' + SETOR_RAIO_LADO_RES + ' m; ligado à ponta mais perto)</small>' : '') + '</div>' + setor_htmlLados('e', eid) +
-      '<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin-top:6px;cursor:pointer"><input type="checkbox"' + (e.cal.confirmado ? ' checked' : '') + ' onchange="setor_confirmarElem(\'' + eid + '\',this.checked)"> Sentido conferido (entrada/saída)</label>';
+      '<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin-top:6px;cursor:pointer"><input type="checkbox"' + (e.cal.confirmado ? ' checked' : '') + ' onchange="setor_confirmarElem(\'' + eid + '\',this.checked)"> Sentido conferido (entrada/saída)</label>' + setor_resHTML(e, true);
   } else if (e.estado === 'longe') h += '<div style="color:var(--amber);margin-top:4px">Longe da rede (' + (e.dist != null ? Math.round(e.dist) + ' m' : '?') + ') — não entrou no cálculo.</div>' + setor_htmlCompatElem(e);
   h += '<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin-top:4px;cursor:pointer"><input type="checkbox"' + (e.cal.ignorar ? ' checked' : '') + ' onchange="setor_ignorarElem(\'' + eid + '\',this.checked)"> Ignorar na rede</label></div>';
   L.popup({ offset: [0, -8], autoPan: true }).setLatLng([e.lat, e.lng]).setContent(h).openOn(mapSetor);
@@ -21441,6 +21444,7 @@ function setor_semAguaCardHTML() {
       return '<div style="border-top:1px solid var(--border);padding:6px 0;font-size:11.5px"><div style="display:flex;justify-content:space-between;align-items:center"><b>Área ' + (i + 1) + ': ' + formatarExtensao(c.km) + ' · ' + (c.geo ? c.areaHa.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' ha' : 'calculando a área…') + '</b>' +
         '<button class="btn sm" title="Ver no mapa" onclick="setor_selecionarSetor(' + c.id + ')"><i class="ti ti-focus-2"></i></button></div>' +
         (c.registrosCausa.length ? '<div style="color:var(--text2)">Fechado: ' + c.registrosCausa.map(v => SETOR_ROTULO_OP[v.operavel] + (v.props.DN ? ' DN ' + escHtml(v.props.DN) : '')).join(', ') + '</div>' : '') +
+        (st.cons ? '<div style="color:#1c7ed6"><i class="ti ti-home-2"></i> ' + setor_consTxt(setor_consDeGrupos(c.grupos)) + '</div>' : '') +
         '<div style="margin-top:2px;color:' + (dAb.length ? 'var(--blue)' : 'var(--text2)') + '"><i class="ti ti-arrow-big-down-lines"></i> Descargas abertas: <b>' + dAb.length + '</b>' + (dTot ? ' de ' + dTot + ' na área' : ' (nenhuma descarga cadastrada na área)') + '</div>' +
         (dAb.length ? setor_listaValvHTML(dAb, '') : '') + '</div>';
     }).join('') +
@@ -21541,6 +21545,348 @@ function setor_simCardHTML() {
     (Object.keys(st.estado).length ? '<button class="btn sm" style="margin-top:4px" onclick="setor_voltarPadrao()"><i class="ti ti-restore"></i> Voltar ao padrão</button>' : '') + '</div>';
 }
 
+
+// ================================================================
+// SETORIZAÇÃO — dados do reservatório (Etapa A) e consumo das ligações (Etapa B). 22/12/2026.
+// Plano: claude/setorizacao-reservatorio-consumo-plano-2026-12-22.md
+// Reservatório/ETA: calib e_<id>.res = { cota, cotaFonte?, naMin, naMax, vol, obs } (níveis em m acima do fundo).
+// Consumo: doc setorizacao/{SETOR}_{cid}__consumo = { cidadeId, ref 'AAAA-MM', coluna, arquivo, base [lat0,lng0],
+//   passo, n (células), nLig, total (m³), dados (deflate + base64 de 4 listas varint: Δi, Δj, m³×10, nº de ligações) }.
+//   NÃO guarda matrícula, endereço nem categoria. Pontos a até ~3 m são somados numa célula.
+// Ligação ao tubo: feita na montagem (não gravada) — tubo mais perto até 100 m; posição ao longo do tubo
+//   (f) guardada para dividir entre os 2 nós no EPANET.
+// ================================================================
+const SETOR_CONS_PASSO = 3e-5, SETOR_CONS_LONGE = 100, SETOR_CONS_AMBIG = 5;
+const SETOR_MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+function setorPodeImportarConsumo() { return souDIPEO() || !!(S.userDoc && S.userDoc.role === 'admin'); }
+function setor_docIdConsumo(cid) { return setor_docIdCidade(cid) + '__consumo'; }
+function setor_num(s) {
+  let t = String(s == null ? '' : s).trim().replace(/\s/g, '');
+  if (!t) return null;
+  if (t.indexOf(',') >= 0) t = t.indexOf('.') >= 0 ? t.replace(/\./g, '').replace(',', '.') : t.replace(',', '.');
+  const n = Number(t); return isFinite(n) ? n : null;
+}
+function setor_fmt(n, d) { return (n == null || !isFinite(n)) ? '—' : Number(n).toLocaleString('pt-BR', { maximumFractionDigits: d == null ? 1 : d }); }
+function setor_refTxt(ref) { const m = /^(\d{4})-(\d{2})$/.exec(ref || ''); return m ? SETOR_MESES[+m[2] - 1] + '/' + m[1] : (ref || ''); }
+function setor_diasRef(ref) { const m = /^(\d{4})-(\d{2})$/.exec(ref || ''); return m ? new Date(+m[1], +m[2], 0).getDate() : 30; }
+function setor_lsDe(m3, ref) { return m3 / (setor_diasRef(ref) * 86400) * 1000; }
+
+// ---------- A. Dados do reservatório ----------
+const SETOR_RES_CAMPOS = [['cota', 'Cota do fundo', 'm'], ['naMin', 'Nível mínimo de operação', 'm acima do fundo'], ['naMax', 'Nível máximo de operação', 'm acima do fundo'], ['vol', 'Volume útil', 'm³']];
+function setor_resTemDados(e) { const r = (e.cal && e.cal.res) || {}; return r.cota != null && r.naMax != null; }
+function setor_resHTML(e, editar) {
+  const r = (e.cal && e.cal.res) || {};
+  if (!editar) {
+    if (!SETOR_RES_CAMPOS.some(([k]) => r[k] != null) && !r.obs) return '';
+    return '<div style="margin-top:6px;font-size:11.5px;border-top:1px solid var(--border);padding-top:4px"><b>Dados do reservatório</b>' +
+      SETOR_RES_CAMPOS.filter(([k]) => r[k] != null).map(([k, n, u]) => '<br>' + n + ': <b>' + setor_fmt(r[k], 2) + ' ' + u + '</b>' + (k === 'cota' && r.cotaFonte === 'relevo' ? ' <small style="color:var(--amber)">(aproximada, pelo relevo)</small>' : '')).join('') +
+      (r.obs ? '<br><small style="color:var(--text2)">' + escHtml(r.obs) + '</small>' : '') + '</div>';
+  }
+  const inp = 'width:90px;padding:2px 5px;font-size:11.5px;border:1px solid var(--border);border-radius:4px;background:var(--bg);color:var(--text)';
+  return '<div style="margin-top:8px;font-size:11.5px;border-top:1px solid var(--border);padding-top:6px"><b>Dados do reservatório</b>' +
+    SETOR_RES_CAMPOS.map(([k, n, u]) => '<div style="display:flex;align-items:center;gap:6px;margin-top:4px"><label for="setor-res-' + k + '" style="flex:1">' + n + '</label>' +
+      '<input id="setor-res-' + k + '" inputmode="decimal" value="' + (r[k] != null ? String(r[k]).replace('.', ',') : '') + '"' + (k === 'cota' && r.cotaFonte === 'relevo' ? ' data-fonte="relevo"' : '') +
+      (k === 'cota' ? ' oninput="delete this.dataset.fonte"' : '') + ' onchange="setor_gravarRes(\'' + e.id + '\')" style="' + inp + '"> <small style="width:52px;color:var(--text3)">' + (u === 'm acima do fundo' ? 'm' : u) + '</small></div>').join('') +
+    '<div style="display:flex;gap:6px;align-items:center;margin-top:4px"><button class="btn sm" onclick="setor_resSugerirCota(\'' + e.id + '\')"><i class="ti ti-mountain"></i> Sugerir cota pelo relevo</button>' +
+    (r.cotaFonte === 'relevo' ? '<small style="color:var(--amber)">cota aproximada</small>' : '') + '</div>' +
+    '<input id="setor-res-obs" placeholder="Observação" value="' + escHtml(r.obs || '') + '" onchange="setor_gravarRes(\'' + e.id + '\')" style="margin-top:4px;width:100%;padding:3px 6px;font-size:11.5px;border:1px solid var(--border);border-radius:4px;background:var(--bg);color:var(--text)">' +
+    '<div id="setor-res-msg" style="font-size:10.5px;color:var(--text3);margin-top:3px">Níveis em metros acima do fundo. Grava ao sair do campo.</div></div>';
+}
+function setor_gravarRes(eid) {
+  const st = setor_st(); const e = (st.elems || []).find(x => x.id === eid); if (!e) return;
+  const res = {}; let erro = '';
+  SETOR_RES_CAMPOS.forEach(([k, n]) => {
+    const el = document.getElementById('setor-res-' + k); if (!el) return;
+    const t = el.value.trim(); if (!t) return;
+    const v = setor_num(t);
+    if (v == null) { erro = n + ': valor inválido'; return; }
+    if (k !== 'cota' && v < 0) { erro = n + ': não pode ser negativo'; return; }
+    res[k] = v;
+  });
+  const elC = document.getElementById('setor-res-cota'); if (res.cota != null && elC && elC.dataset.fonte === 'relevo') res.cotaFonte = 'relevo';
+  if (!erro && res.naMin != null && res.naMax != null && res.naMin > res.naMax) erro = 'O nível mínimo está acima do máximo';
+  const ob = document.getElementById('setor-res-obs'); if (ob && ob.value.trim()) res.obs = ob.value.trim().slice(0, 200);
+  const msg = document.getElementById('setor-res-msg');
+  if (erro) { if (msg) { msg.textContent = erro; msg.style.color = 'var(--red)'; } return; }
+  const vazio = !Object.keys(res).length;
+  setor_calibGravar('e_' + eid, { res: vazio ? undefined : res }, { tipo: e.tipo, nome: e.nome });
+  e.cal = Object.assign({}, e.cal); if (vazio) delete e.cal.res; else e.cal.res = res;
+  if (msg) { msg.textContent = 'Gravado.'; msg.style.color = 'var(--green)'; }
+  setor_render();
+}
+async function setor_cotaRelevo(lat, lng) {
+  const z = 14, n = Math.pow(2, z);
+  const x = (lng + 180) / 360 * n, r = lat * Math.PI / 180, y = (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n;
+  const X = Math.floor(x), Y = Math.floor(y);
+  const resp = await fetch('https://s3.amazonaws.com/elevation-tiles-prod/terrarium/' + z + '/' + X + '/' + Y + '.png');
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  const im = await createImageBitmap(await resp.blob());
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+  const d = g.getImageData(Math.min(255, Math.floor((x - X) * 256)), Math.min(255, Math.floor((y - Y) * 256)), 1, 1).data;
+  return d[0] * 256 + d[1] + d[2] / 256 - 32768;
+}
+async function setor_resSugerirCota(eid) {
+  const st = setor_st(); const e = (st.elems || []).find(x => x.id === eid); if (!e) return;
+  const el = document.getElementById('setor-res-cota'); if (!el) return;
+  try {
+    const z = await setor_cotaRelevo(e.lat, e.lng);
+    el.value = String(Math.round(z * 10) / 10).replace('.', ','); el.dataset.fonte = 'relevo';
+    setor_gravarRes(eid);
+    toast('Cota sugerida pelo relevo: ' + setor_fmt(z) + ' m (aproximada, erro de alguns metros)');
+  } catch (err) { toast('Não consegui buscar o relevo: ' + (err.message || err)); }
+}
+function setor_resCardHTML() {
+  const st = setor_st();
+  const rs = (st.elems || []).filter(e => (e.tipo === 'reservatorio' || e.tipo === 'eta') && e.estado !== 'ignorado');
+  if (!rs.length) return '';
+  const falta = rs.filter(e => !setor_resTemDados(e));
+  return '<div class="card" style="padding:10px 12px;margin-bottom:10px"><b style="font-size:12.5px"><i class="ti ti-building-warehouse"></i> Dados dos reservatórios</b>' +
+    '<div style="font-size:11px;color:' + (falta.length ? 'var(--amber)' : 'var(--green)') + ';margin-top:2px">' + (falta.length ? falta.length + ' de ' + rs.length + ' sem cota do fundo ou nível máximo' : 'Todos com cota e nível máximo') + '</div>' +
+    rs.map(e => { const r = (e.cal && e.cal.res) || {};
+      return '<div style="display:flex;gap:6px;align-items:center;border-top:1px solid var(--border);padding:4px 0;font-size:11px"><div style="flex:1;min-width:0">' + escHtml(e.nome) +
+        '<br><small style="color:' + (setor_resTemDados(e) ? 'var(--text3)' : 'var(--amber)') + '">' +
+        (setor_resTemDados(e) ? 'cota ' + setor_fmt(r.cota) + ' m' + (r.cotaFonte === 'relevo' ? ' (aprox.)' : '') + ' · NA ' + setor_fmt(r.naMin) + ' a ' + setor_fmt(r.naMax) + ' m' + (r.vol != null ? ' · ' + setor_fmt(r.vol, 0) + ' m³' : '') : 'sem dados') + '</small></div>' +
+        '<button class="btn sm" title="Abrir" onclick="setor_focarElem(\'' + e.id + '\')"><i class="ti ti-focus-2"></i></button></div>'; }).join('') + '</div>';
+}
+
+// ---------- B. Consumo das ligações ----------
+function setor_vint(out, n) { while (n >= 128) { out.push((n % 128) | 128); n = Math.floor(n / 128); } out.push(n); }
+async function setor_consCodificar(cels) {
+  const A = [], B = [], C = [], D = []; let pi = 0, pj = 0;
+  const z = n => n >= 0 ? 2 * n : -2 * n - 1;
+  cels.forEach(q => { setor_vint(A, z(q.i - pi)); setor_vint(B, z(q.j - pj)); setor_vint(C, Math.round(q.v * 10)); setor_vint(D, q.c); pi = q.i; pj = q.j; });
+  const raw = new Uint8Array(A.length + B.length + C.length + D.length);
+  raw.set(A, 0); raw.set(B, A.length); raw.set(C, A.length + B.length); raw.set(D, A.length + B.length + C.length);
+  const comp = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+  let t = ''; for (let k = 0; k < comp.length; k += 8192) t += String.fromCharCode.apply(null, comp.subarray(k, k + 8192));
+  return btoa(t);
+}
+async function setor_consDecodificar(doc) {
+  const b = Uint8Array.from(atob(doc.dados || ''), c => c.charCodeAt(0));
+  const raw = new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  let p = 0; const vi = () => { let n = 0, m = 1; for (;;) { const x = raw[p++]; n += (x & 127) * m; if (x < 128) return n; m *= 128; } };
+  const zz = n => n % 2 ? -(n + 1) / 2 : n / 2;
+  const N = doc.n, I = [], J = [], pts = [];
+  let a = 0; for (let k = 0; k < N; k++) I.push(a += zz(vi()));
+  a = 0; for (let k = 0; k < N; k++) J.push(a += zz(vi()));
+  for (let k = 0; k < N; k++) pts.push({ lat: doc.base[0] + I[k] * doc.passo, lng: doc.base[1] + J[k] * doc.passo, v: vi() / 10 });
+  for (let k = 0; k < N; k++) pts[k].c = vi();
+  return pts;
+}
+function setor_consCelulas(pts) {
+  let lat0 = Infinity, lng0 = Infinity;
+  pts.forEach(p => { if (p[0] < lat0) lat0 = p[0]; if (p[1] < lng0) lng0 = p[1]; });
+  const m = new Map();
+  pts.forEach(p => {
+    const i = Math.round((p[0] - lat0) / SETOR_CONS_PASSO), j = Math.round((p[1] - lng0) / SETOR_CONS_PASSO), k = i + ',' + j;
+    const q = m.get(k); if (q) { q.v += p[2]; q.c++; } else m.set(k, { i, j, v: p[2], c: 1 });
+  });
+  const cels = [...m.values()].sort((a, b) => a.i - b.i || (a.i % 2 ? b.j - a.j : a.j - b.j));
+  return { lat0, lng0, cels };
+}
+function setor_consLerCSV(txt) {
+  const rows = setor_parseCSV(txt); if (rows.length < 2) throw new Error('arquivo vazio');
+  const cab = rows[0].map(h => textoBusca(h));
+  const iLat = cab.findIndex(h => h === 'latitude' || h === 'lat'), iLng = cab.findIndex(h => h === 'longitude' || h === 'lng' || h === 'lon');
+  if (iLat < 0 || iLng < 0) throw new Error('não achei as colunas Latitude e Longitude');
+  const cols = [];
+  rows[0].forEach((h, i) => {
+    const m = String(h).match(/volume\s+(medido|faturado)\s+(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})/i);
+    if (m) cols.push({ i, tipo: m[1].toLowerCase(), ref: m[4] + '-' + String(m[3]).padStart(2, '0'), nome: String(h).replace(/\s+/g, ' ').trim() });
+  });
+  if (!cols.length) throw new Error('não achei colunas "Volume Medido dd-mm-aaaa"');
+  cols.sort((a, b) => b.ref.localeCompare(a.ref) || (a.tipo === 'medido' ? -1 : 1));
+  return { rows: rows.slice(1), iLat, iLng, cols, ci: 0 };
+}
+function setor_consResumoImp(imp) {
+  const st = setor_st(), col = imp.cols[imp.ci];
+  let tot = 0, semCoord = 0, semVol = 0, dentro = 0; const pts = [];
+  const bb = st.consBB || (st.consBB = (() => { let a = [Infinity, Infinity, -Infinity, -Infinity]; (st.G ? st.G.tubos : []).forEach(t => t.coords.forEach(c => { a = [Math.min(a[0], c[1]), Math.min(a[1], c[0]), Math.max(a[2], c[1]), Math.max(a[3], c[0])]; })); return a; })());
+  imp.rows.forEach(r => {
+    const v = setor_num(r[col.i]); if (!(v > 0)) { semVol++; return; }
+    const la = setor_num(r[imp.iLat]), lo = setor_num(r[imp.iLng]);
+    if (la == null || lo == null || la < -34 || la > -25 || lo < -58 || lo > -47) { semCoord++; return; }
+    pts.push([la, lo, v]); tot += v;
+    if (la >= bb[0] - 0.01 && la <= bb[2] + 0.01 && lo >= bb[1] - 0.01 && lo <= bb[3] + 0.01) dentro++;
+  });
+  return { pts, tot, semCoord, semVol, dentro, col };
+}
+function setor_importarConsumo() {
+  const st = setor_st(); if (!st.G) { toast('Monte a rede primeiro'); return; }
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.csv,.txt';
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0]; if (!f) return;
+    try {
+      const buf = await f.arrayBuffer();
+      let txt = new TextDecoder('utf-8').decode(buf);
+      if (txt.indexOf('\uFFFD') >= 0) txt = new TextDecoder('windows-1252').decode(buf);
+      st.consImp = Object.assign(setor_consLerCSV(txt), { arquivo: f.name });
+      st.consBB = null;
+      setor_render();
+    } catch (err) { toast('Não consegui ler o arquivo: ' + (err.message || err)); }
+  };
+  inp.click();
+}
+async function setor_consGravar() {
+  const st = setor_st(), imp = st.consImp; if (!imp || !st.cidadeId) return;
+  const R = setor_consResumoImp(imp);
+  if (!R.pts.length) { toast('Nenhuma ligação com volume e coordenada nesta coluna'); return; }
+  const { lat0, lng0, cels } = setor_consCelulas(R.pts);
+  const doc = { cidadeId: st.cidadeId, ref: R.col.ref, coluna: R.col.nome, arquivo: String(imp.arquivo || '').slice(0, 120),
+    base: [lat0, lng0], passo: SETOR_CONS_PASSO, n: cels.length, nLig: R.pts.length, total: Math.round(R.tot * 10) / 10, dados: await setor_consCodificar(cels), versao: 1 };
+  const r = await setor_gravarBanco(setor_docIdConsumo(st.cidadeId), doc);
+  if (!r.ok) { toast('Não consegui gravar o consumo: ' + r.erro); return; }
+  doc.atualizadoPor = S.user?.email || ''; doc.atualizadoEm = new Date();
+  st.consImp = null;
+  await setor_consPreparar(st.cidadeId, doc);
+  setor_render();
+  toast('Consumo de ' + setor_refTxt(doc.ref) + ' gravado: ' + doc.nLig.toLocaleString('pt-BR') + ' ligações');
+}
+async function setor_consPreparar(cid, docDado) {
+  const st = setor_st();
+  st.cons = null; st.consErro = ''; st.consBB = null;
+  let doc = docDado;
+  if (!doc) {
+    const r = await setor_lerBanco(setor_docIdConsumo(cid));
+    if (!r.ok) { st.consErro = r.erro; setor_desenharConsumoPts(); return; }
+    doc = r.dados;
+  }
+  if (!doc || !doc.dados || st.cidadeId !== cid || !st.G) { setor_desenharConsumoPts(); return; }
+  try {
+    const pts = await setor_consDecodificar(doc);
+    st.cons = Object.assign({ doc, pts }, setor_consAssociar(st.G, pts));
+  } catch (err) { st.consErro = err.message || String(err); }
+  setor_desenharConsumoPts();
+}
+function setor_consAssociar(G, pts) {
+  const cel = 50, grade = new Map(), XY = [], AC = [];
+  G.tubos.forEach((t, ti) => {
+    const xy = t.coords.map(G.proj), ac = [0]; XY.push(xy);
+    for (let k = 1; k < xy.length; k++) {
+      const a = xy[k - 1], b = xy[k]; ac.push(ac[k - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+      const x0 = Math.floor(Math.min(a[0], b[0]) / cel), x1 = Math.floor(Math.max(a[0], b[0]) / cel), y0 = Math.floor(Math.min(a[1], b[1]) / cel), y1 = Math.floor(Math.max(a[1], b[1]) / cel);
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4000) continue;
+      for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) { const k2 = i + ',' + j; let l = grade.get(k2); if (!l) grade.set(k2, l = []); l.push(ti, k); }
+    }
+    AC.push(ac);
+  });
+  const seg = (P, ti, k) => {
+    const a = XY[ti][k - 1], b = XY[ti][k], vx = b[0] - a[0], vy = b[1] - a[1], L2 = vx * vx + vy * vy;
+    const u = L2 ? Math.max(0, Math.min(1, ((P[0] - a[0]) * vx + (P[1] - a[1]) * vy) / L2)) : 0;
+    const x = a[0] + u * vx, y = a[1] + u * vy;
+    return { d: Math.hypot(x - P[0], y - P[1]), s: AC[ti][k - 1] + u * Math.sqrt(L2), x, y };
+  };
+  const porGrupo = [], ligGrupo = [], longe = [];
+  let amb = 0;
+  pts.forEach(p => {
+    const P = G.proj([p.lng, p.lat]), cx = Math.floor(P[0] / cel), cy = Math.floor(P[1] / cel), r = Math.ceil(SETOR_CONS_LONGE / cel);
+    const best = new Map();
+    for (let i = cx - r; i <= cx + r; i++) for (let j = cy - r; j <= cy + r; j++) {
+      const l = grade.get(i + ',' + j); if (!l) continue;
+      for (let q = 0; q < l.length; q += 2) { const o = seg(P, l[q], l[q + 1]); if (o.d > SETOR_CONS_LONGE) continue; const cur = best.get(l[q]); if (!cur || o.d < cur.d) best.set(l[q], o); }
+    }
+    const ord = [...best.entries()].sort((a, b) => a[1].d - b[1].d);
+    if (!ord.length) { p.t = -1; p.d = null; longe.push(p); return; }
+    const [ti, o] = ord[0], t = G.tubos[ti], tot = AC[ti][AC[ti].length - 1];
+    p.t = ti; p.d = o.d; p.f = tot ? o.s / tot : 0.5; p.q = [o.y / G.ky, o.x / G.kx];
+    p.amb = o.d <= 30 && ord.slice(1).some(([t2, o2]) => G.tubos[t2].g !== t.g && o2.d - o.d < SETOR_CONS_AMBIG);
+    if (p.amb) amb++;
+    porGrupo[t.g] = (porGrupo[t.g] || 0) + p.v; ligGrupo[t.g] = (ligGrupo[t.g] || 0) + p.c;
+  });
+  if (longe.length <= 3000) longe.forEach(p => { // distância real dos que estão longe (só para a lista)
+    const P = G.proj([p.lng, p.lat]); let b = Infinity;
+    XY.forEach((xy, ti) => { for (let k = 1; k < xy.length; k++) { const d = seg(P, ti, k).d; if (d < b) b = d; } });
+    p.d = isFinite(b) ? b : null;
+  });
+  return { porGrupo, ligGrupo, amb, longe };
+}
+function setor_consDeGrupos(gs) {
+  const c = setor_st().cons; if (!c) return null;
+  let v = 0, n = 0; gs.forEach(g => { v += c.porGrupo[g] || 0; n += c.ligGrupo[g] || 0; });
+  return { v, n };
+}
+function setor_consTxt(x, curto) {
+  const c = setor_st().cons; if (!x || !c) return '';
+  return x.n.toLocaleString('pt-BR') + ' ligaç' + (x.n === 1 ? 'ão' : 'ões') + ' · ' + setor_fmt(x.v, 0) + ' m³/mês' + (curto ? '' : ' (' + setor_fmt(setor_lsDe(x.v, c.doc.ref), 2) + ' L/s médio)');
+}
+function setor_consResumoLinha() {
+  const st = setor_st(), c = st.cons; if (!c || !st.R) return '';
+  const agua = setor_consDeGrupos([].concat(...st.R.comps.filter(k => k.situacao === 'agua').map(k => k.grupos)));
+  const vL = c.longe.reduce((s, p) => s + p.v, 0);
+  return '<br><span style="color:#1c7ed6"><i class="ti ti-home-2"></i> Consumo ' + setor_refTxt(c.doc.ref) + ': <b>' + setor_consTxt(agua, true) + '</b> com água</span>' +
+    (vL ? '<span style="color:var(--text3)"> · ' + setor_fmt(vL, 0) + ' m³ longe da rede</span>' : '');
+}
+function setor_consCardHTML() {
+  const st = setor_st(), c = st.cons, cal = setor_emCalib(), pode = setorPodeImportarConsumo();
+  let h = '<div class="card" style="padding:10px 12px;margin-bottom:10px;border-left:4px solid #1c7ed6"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><b style="font-size:12.5px"><i class="ti ti-home-2"></i> Consumo das ligações</b>' +
+    (pode ? '<button class="btn sm" onclick="setor_importarConsumo()"><i class="ti ti-file-import"></i> Importar consumo</button>' : '') + '</div>';
+  if (st.consImp) {
+    const imp = st.consImp, R = setor_consResumoImp(imp);
+    h += '<div style="font-size:11.5px;margin-top:6px;padding:6px 8px;background:var(--bg2);border-radius:6px;line-height:1.5"><b>' + escHtml(imp.arquivo) + '</b>' +
+      '<div style="margin-top:4px"><label for="setor-cons-col">Coluna de volume</label> <select id="setor-cons-col" onchange="setor_st().consImp.ci=+this.value;setor_render()" style="font-size:11.5px;padding:2px 4px">' +
+      imp.cols.map((k, i) => '<option value="' + i + '"' + (i === imp.ci ? ' selected' : '') + '>' + escHtml(k.nome) + ' → ' + setor_refTxt(k.ref) + '</option>').join('') + '</select></div>' +
+      'Ligações com volume e coordenada: <b>' + R.pts.length.toLocaleString('pt-BR') + '</b> · total <b>' + setor_fmt(R.tot, 0) + ' m³</b> (' + setor_refTxt(R.col.ref) + ')<br>' +
+      '<small style="color:var(--text3)">Sem volume: ' + R.semVol.toLocaleString('pt-BR') + ' · sem coordenada: ' + R.semCoord.toLocaleString('pt-BR') + '</small>' +
+      (R.pts.length && R.dentro < R.pts.length * 0.5 ? '<div style="color:var(--red)"><i class="ti ti-alert-triangle"></i> Só ' + Math.round(100 * R.dentro / R.pts.length) + '% das ligações caem na área da rede de ' + escHtml(((S.cidades || []).find(x => x.id === st.cidadeId) || {}).nome || st.cidadeId) + '. Confira se o arquivo é desta cidade.</div>' : '') +
+      '<div style="font-size:10.5px;color:var(--text3);margin-top:3px">Grava só a posição e o volume (sem matrícula, endereço ou categoria). Substitui o consumo já importado desta cidade.</div>' +
+      '<div style="display:flex;gap:6px;margin-top:6px"><button class="btn sm primary" onclick="setor_consGravar()"><i class="ti ti-device-floppy"></i> Gravar</button><button class="btn sm" onclick="setor_st().consImp=null;setor_render()">Cancelar</button></div></div>';
+  }
+  if (!c) return h + '<div style="font-size:11px;color:' + (st.consErro ? 'var(--red)' : 'var(--text3)') + ';margin-top:4px">' + (st.consErro ? 'Não consegui ler o consumo: ' + escHtml(st.consErro) : 'Nenhum consumo importado para esta cidade.' + (pode ? ' Use o CSV de unidades consumidoras do GIS.' : '')) + '</div></div>';
+  const d = c.doc, R = st.R;
+  const quando = d.atualizadoEm && d.atualizadoEm.toDate ? d.atualizadoEm.toDate() : (d.atualizadoEm instanceof Date ? d.atualizadoEm : null);
+  h += '<div style="font-size:10.5px;color:var(--text3);margin-top:3px">' + setor_refTxt(d.ref) + ' · ' + (d.nLig || 0).toLocaleString('pt-BR') + ' ligações · ' + setor_fmt(d.total, 0) + ' m³' + (quando ? ' · importado em ' + quando.toLocaleDateString('pt-BR') : '') + (d.atualizadoPor ? ' por ' + escHtml(d.atualizadoPor) : '') + '</div>';
+  const setores = R.comps.filter(k => k.situacao === 'agua').map(k => ({ k, x: setor_consDeGrupos(k.grupos) })).sort((a, b) => b.x.v - a.x.v);
+  const nomeS = k => { const ns = [...new Set(k.origens.map(o => o.nome))]; return ns.length ? escHtml(ns.join(' + ')) : 'Setor'; };
+  h += '<table style="width:100%;font-size:11px;margin-top:6px;border-collapse:collapse"><tr style="color:var(--text3)"><td>Setor</td><td style="text-align:right">km</td><td style="text-align:right">Lig.</td><td style="text-align:right">m³/mês</td><td style="text-align:right">L/s</td></tr>' +
+    setores.map(({ k, x }) => '<tr style="border-top:1px solid var(--border)"><td style="padding:3px 0">' + nomeS(k) + '</td><td style="text-align:right">' + setor_fmt(k.km / 1000) + '</td><td style="text-align:right">' + x.n.toLocaleString('pt-BR') + '</td><td style="text-align:right">' + setor_fmt(x.v, 0) + '</td><td style="text-align:right">' + setor_fmt(setor_lsDe(x.v, d.ref), 2) + '</td></tr>').join('') + '</table>';
+  const xF = setor_consDeGrupos([].concat(...R.comps.filter(k => k.situacao === 'fechamento').map(k => k.grupos)));
+  const xC = setor_consDeGrupos([].concat(...R.comps.filter(k => k.situacao === 'cadastro').map(k => k.grupos)));
+  const vL = c.longe.reduce((s, p) => s + p.v, 0), nL = c.longe.reduce((s, p) => s + p.c, 0);
+  if (xF.n) h += '<div style="font-size:11px;color:var(--red);margin-top:4px">Sem água pelo fechamento: ' + setor_consTxt(xF) + '</div>';
+  if (xC.n) h += '<div style="font-size:11px;color:var(--text2);margin-top:2px">Em rede sem origem no cadastro: ' + setor_consTxt(xC, true) + '</div>';
+  if (nL) h += '<div style="font-size:11px;color:#b35c00;margin-top:2px">Longe da rede (mais de ' + SETOR_CONS_LONGE + ' m): ' + nL.toLocaleString('pt-BR') + ' ligações · ' + setor_fmt(vL, 0) + ' m³/mês' + (cal ? '' : ' — provável rede faltando no cadastro') + '</div>';
+  if (cal) {
+    h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button class="btn sm' + (st.consPtsVis ? ' primary' : '') + '" onclick="setor_consAlternarPts()"><i class="ti ti-map-pins"></i> ' + (st.consPtsVis ? 'Esconder pontos' : 'Mostrar pontos no mapa') + '</button></div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;font-size:10.5px;color:var(--text2);margin-top:4px"><span style="color:#2b8a3e">● até 30 m</span><span style="color:#f08c00">● 30 a 100 m</span><span style="color:#7048e8">● dois trechos perto</span><span style="color:#e03131">● longe da rede</span></div>';
+    if (c.amb) h += '<div style="font-size:10.5px;color:var(--text3);margin-top:2px">' + c.amb + ' ponto(s) com dois trechos diferentes a menos de ' + SETOR_CONS_AMBIG + ' m (pode ter ido para o trecho errado).</div>';
+    if (c.longe.length) {
+      const grp = new Map();
+      c.longe.forEach(p => { const k = Math.round(p.lat / 0.002) + ',' + Math.round(p.lng / 0.002); const g = grp.get(k) || { n: 0, v: 0, lat: p.lat, lng: p.lng, d: 0 }; g.n += p.c; g.v += p.v; g.d = Math.max(g.d, p.d || 0); if (p.v > (g.vMax || 0)) { g.vMax = p.v; g.lat = p.lat; g.lng = p.lng; } grp.set(k, g); });
+      const lst = [...grp.values()].sort((a, b) => b.v - a.v);
+      h += '<details style="margin-top:4px"><summary style="font-size:11.5px;cursor:pointer">Locais com ligações longe da rede (' + lst.length + ')</summary>' + lst.slice(0, 25).map(g =>
+        '<div style="display:flex;gap:6px;align-items:center;border-top:1px solid var(--border);padding:3px 0;font-size:11px"><div style="flex:1">' + g.n + ' lig. · ' + setor_fmt(g.v, 0) + ' m³' + (g.d ? ' · até ' + setor_fmt(g.d, 0) + ' m do tubo' : '') + '<br><small style="color:var(--text3)">' + g.lat.toFixed(5) + ', ' + g.lng.toFixed(5) + '</small></div>' +
+        '<button class="btn sm" title="Ver no mapa" onclick="setor_consIr(' + g.lat + ',' + g.lng + ')"><i class="ti ti-focus-2"></i></button></div>').join('') + '</details>';
+    }
+  }
+  return h + '</div>';
+}
+function setor_consAlternarPts() { const st = setor_st(); st.consPtsVis = !st.consPtsVis; setor_desenharConsumoPts(); setor_render(); }
+function setor_consIr(lat, lng) { const st = setor_st(); mapSetor.setView([lat, lng], 17); if (!st.consPtsVis) { st.consPtsVis = true; setor_render(); } setor_desenharConsumoPts(); }
+function setor_consPopup(p) {
+  const st = setor_st(), t = p.t >= 0 ? st.G.tubos[p.t] : null;
+  return '<div style="font-size:12px"><b>' + setor_fmt(p.v) + ' m³/mês</b> · ' + p.c + ' ligaç' + (p.c === 1 ? 'ão' : 'ões') + '<br><small>' +
+    (t ? 'Tubo' + (t.dn ? ' DN ' + t.dn : '') + ' a ' + setor_fmt(p.d) + ' m' + (p.amb ? '<br><span style="color:#7048e8">Outro trecho a menos de ' + SETOR_CONS_AMBIG + ' m</span>' : '') : '<span style="color:var(--red)">Longe da rede' + (p.d ? ' (' + setor_fmt(p.d, 0) + ' m do tubo mais perto)' : '') + '</span>') +
+    '</small><br><small style="color:var(--text3)">' + p.lat.toFixed(5) + ', ' + p.lng.toFixed(5) + '</small></div>';
+}
+function setor_desenharConsumoPts() {
+  const st = setor_st(); if (typeof mapSetor === 'undefined' || !mapSetor) return;
+  if (!st.consCam) st.consCam = L.layerGroup();
+  st.consCam.clearLayers();
+  if (!st.consPtsVis || !setor_emCalib() || !st.cons) { if (mapSetor.hasLayer(st.consCam)) mapSetor.removeLayer(st.consCam); return; }
+  if (!mapSetor.hasLayer(st.consCam)) st.consCam.addTo(mapSetor);
+  if (!st._consMove) { st._consMove = true; mapSetor.on('moveend', () => { if (setor_st().consPtsVis) setor_desenharConsumoPts(); }); }
+  const b = mapSetor.getBounds().pad(0.15), linhas = mapSetor.getZoom() >= 17; let n = 0;
+  const opt = st.rendMarcas ? { renderer: st.rendMarcas } : {};
+  for (const p of st.cons.pts) {
+    if (!b.contains([p.lat, p.lng])) continue;
+    if (++n > 4000) break;
+    const cor = p.t < 0 ? '#e03131' : p.amb ? '#7048e8' : p.d > 30 ? '#f08c00' : '#2b8a3e';
+    if (linhas && p.q) L.polyline([[p.lat, p.lng], p.q], Object.assign({ color: cor, weight: 1, dashArray: '2 3', interactive: false }, opt)).addTo(st.consCam);
+    L.circleMarker([p.lat, p.lng], Object.assign({ radius: p.t < 0 ? 6 : 4, color: cor, weight: 1, fillColor: cor, fillOpacity: 0.7 }, opt)).bindPopup(() => setor_consPopup(p)).addTo(st.consCam);
+  }
+}
+
 function setor_render() {
   const st = setor_st();
   const el = document.getElementById('setor-corpo'); if (!el) return;
@@ -21572,7 +21918,7 @@ function setor_render() {
     Object.entries(contaOp).map(([k, n]) => n + ' ' + SETOR_ROTULO_OP[k].toLowerCase() + (n > 1 ? (k === 'vrp' ? 's' : 's') : '')).join(' · ') + '<br>' +
     '<b style="color:var(--green)">Com água: ' + formatarExtensao(comAgua) + '</b>' +
     (kmFech > 0 ? ' · <b style="color:var(--red)">Sem água pelo fechamento: ' + formatarExtensao(kmFech) + '</b>' : '') +
-    '<br><span style="color:var(--text3)">Sem origem no cadastro: ' + formatarExtensao(kmCad) + '</span>' +
+    '<br><span style="color:var(--text3)">Sem origem no cadastro: ' + formatarExtensao(kmCad) + '</span>' + setor_consResumoLinha() +
     '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;font-size:10.5px;color:var(--text2)">' +
       '<span><span style="display:inline-block;width:16px;height:3px;background:' + LAYER_STYLE.redes.color + ';vertical-align:middle"></span> com água (cor do DN)</span>' +
       '<span><span style="display:inline-block;width:14px;height:10px;background:rgba(224,49,49,.25);border:1.5px dashed ' + SETOR_COR_SEM_AGUA + ';vertical-align:middle"></span> sem água pelo fechamento</span>' +
@@ -21582,7 +21928,7 @@ function setor_render() {
 
   // Modo Usar: só resumo, Isolar trecho, Sem água pelo fechamento, Descargas abertas e Simulação
   if (!setor_emCalib()) {
-    el.innerHTML = setor_isoCardHTML() + setor_semAguaCardHTML() + setor_semOrigemCardHTML() + setor_bocaisCardHTML() + setor_descargasCardHTML() + setor_simCardHTML();
+    el.innerHTML = setor_isoCardHTML() + setor_semAguaCardHTML() + setor_consCardHTML() + setor_semOrigemCardHTML() + setor_bocaisCardHTML() + setor_descargasCardHTML() + setor_simCardHTML();
     setor_desenharSelSemOrigem();
     return;
   }
@@ -21614,6 +21960,7 @@ function setor_render() {
   });
   h += '<div style="font-size:10.5px;color:var(--text3);margin-top:4px">Reservatórios e ETAs importados entram sozinhos (card Elementos). Aqui ficam as entradas de outro sistema e o que não estiver na planilha.</div></div>';
   h += setor_elemCardHTML();
+  h += setor_resCardHTML() + setor_consCardHTML();
   h += setor_calibCardHTML();
 
   // Setor selecionado

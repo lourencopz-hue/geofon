@@ -17545,10 +17545,19 @@ function vol_integrarVazao(pts, T0, T1, fator) {
   for (let i = 1; i < pts.length; i++) dts.push(pts[i].t - pts[i - 1].t);
   const med = [...dts].sort((a, b) => a - b)[Math.floor(dts.length / 2)];
   const lim = Math.max(3600e3, 3 * med);
+  // O supervisório grava a vazão quando ela muda: com a unidade parada (vazão ~0) fica horas sem gravar.
+  // Buraco depois de vazão ~zero = parado (volume zero, medido), não falha (22/12/2026).
+  const qLim = vol_limiarOperLs(pts, fator);
   let vol = 0, ms = 0, ini = null, fim = null;
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1], b = pts[i];
-    if (b.t - a.t > lim) continue;
+    if (b.t - a.t > lim) {
+      if (Math.abs(a.v * fator / 3.6) <= qLim) {
+        const s = Math.max(a.t, T0), e = Math.min(b.t, T1);
+        if (e > s) { ms += e - s; if (ini == null || s < ini) ini = s; if (fim == null || e > fim) fim = e; }
+      }
+      continue;
+    }
     const s = Math.max(a.t, T0), e = Math.min(b.t, T1);
     if (e <= s) continue;
     const va = a.v + (b.v - a.v) * (s - a.t) / (b.t - a.t), vb = a.v + (b.v - a.v) * (e - a.t) / (b.t - a.t);
@@ -17558,6 +17567,78 @@ function vol_integrarVazao(pts, T0, T1, fator) {
     if (fim == null || e > fim) fim = e;
   }
   return { vol, horas: ms / 3600e3, ini, fim };
+}
+
+// ---------- Vazão média e tempo de operação (22/12/2026) — captação e produção
+// Pela VAZÃO (preferido): o valor vale até a próxima leitura (o ScadaBR grava quando muda); operando = vazão
+// acima do limiar (0,1 L/s ou 5% da vazão típica, o maior). Buraco longo com a unidade operando = sem dado.
+// Sem vazão, pelo TOTALIZADOR: intervalos entre leituras em que o volume subiu (aproximado ao passo das leituras).
+const VOL_OPER_LIMIAR_LS = 0.1;
+function vol_limiarOperLs(pts, fator) {
+  const pos = pts.map(p => p.v * fator / 3.6).filter(v => v > 0).sort((a, b) => a - b);
+  const p90 = pos.length ? pos[Math.floor(pos.length * 0.9)] : 0;
+  return Math.max(VOL_OPER_LIMIAR_LS, 0.05 * p90);
+}
+function vol_juntarIntervalo(ints, s, e) {
+  const u = ints[ints.length - 1];
+  if (u && s <= u[1] + 1000) u[1] = Math.max(u[1], e); else ints.push([s, e]);
+}
+function vol_operPelaVazao(pts, T0, T1, fator) {
+  if (pts.length < 2) return null;
+  const dts = [];
+  for (let i = 1; i < pts.length; i++) dts.push(pts[i].t - pts[i - 1].t);
+  const med = [...dts].sort((a, b) => a - b)[Math.floor(dts.length / 2)];
+  const gap = Math.max(3600e3, 3 * med);
+  const lim = vol_limiarOperLs(pts, fator);
+  let op = 0, sem = 0, somaQ = 0;
+  const ints = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const s = Math.max(a.t, T0), e = Math.min(b.t, T1);
+    if (e <= s) continue;
+    const q = a.v * fator / 3.6;
+    if (q <= lim) continue;                       // parado
+    if (b.t - a.t > gap) { sem += e - s; continue; }   // operando e sem gravar há muito tempo: falha
+    op += e - s; somaQ += q * (e - s); vol_juntarIntervalo(ints, s, e);
+  }
+  if (pts[0].t > T0) sem += Math.min(pts[0].t, T1) - T0;                 // sem leitura no começo do mês
+  const ult = pts[pts.length - 1];
+  if (ult.t < T1 && T1 - ult.t > gap) sem += T1 - Math.max(ult.t, T0);   // sem leitura no fim do mês
+  return { horas: op / 3600e3, semDadoH: sem / 3600e3, vazaoLs: op ? somaQ / op : null, metodo: 'vazão', ints };
+}
+function vol_operPeloTotalizador(L, T0, T1) {
+  if (L.length < 2) return null;
+  const dts = [];
+  for (let i = 1; i < L.length; i++) dts.push(L[i].t - L[i - 1].t);
+  const med = [...dts].sort((a, b) => a - b)[Math.floor(dts.length / 2)];
+  const gap = Math.max(3 * 3600e3, 3 * med);
+  let op = 0, sem = 0, vol = 0;
+  const ints = [];
+  for (let i = 0; i < L.length - 1; i++) {
+    const a = L[i], b = L[i + 1];
+    const s = Math.max(a.t, T0), e = Math.min(b.t, T1);
+    if (e <= s) continue;
+    if (b.t - a.t > gap) { sem += e - s; continue; }
+    const dv = b.v - a.v;
+    if (dv > 0.5) { op += e - s; vol += dv * (e - s) / (b.t - a.t); vol_juntarIntervalo(ints, s, e); }
+  }
+  return { horas: op / 3600e3, semDadoH: sem / 3600e3, vazaoLs: op ? vol * 1000 / (op / 1000) : null, metodo: 'totalizador (aprox., passo ' + Math.round(med / 60e3) + ' min)', ints };
+}
+async function vol_operacaoMacro(m, mes) {
+  const T0 = vol_alvoFechamento(mes), T1 = vol_alvoFechamento(vol_proxMes(mes));
+  const ap = macro_apelidoQ(m);
+  if (ap) {
+    const pts = await vol_leiturasQ(m, T0 - 86400e3, T1 + 86400e3);
+    const o = vol_operPelaVazao(pts, T0, T1, macro_fatorM3h(ap.unidade));
+    if (o) return o;
+  }
+  if (macro_temLeitura(m, 'V')) return vol_operPeloTotalizador(await vol_leiturasVIntervalo(m, T0 - 6 * 3600e3, T1 + 6 * 3600e3), T0, T1);
+  return null;
+}
+function vol_fmtVazao(v) { return v == null ? '—' : v.toFixed(v < 10 ? 2 : 1).replace('.', ','); }
+function vol_fmtHorasOper(o, horasMes) {
+  if (!o) return '—';
+  return Math.round(o.horas).toLocaleString('pt-BR') + ' h' + (horasMes ? '<div style="font-size:10px;color:var(--text3)">' + Math.round(o.horas / horasMes * 100) + '% do mês' + (o.semDadoH >= 1 ? ' · ' + Math.round(o.semDadoH) + ' h sem dado' : '') + '</div>' : '');
 }
 
 async function vol_medirMacroMes(m, mes) {
@@ -17783,7 +17864,7 @@ function vol_montarEscopos(regras, macros) {
   return Object.values(escopos).sort((a, b) => textoBusca(a.nome).localeCompare(textoBusca(b.nome)));
 }
 function vol_resultadoDeDoc(d) {
-  return { mes: d.mes, regras: d.regras || [], macros: d.macros || {}, escopos: vol_montarEscopos(d.regras || [], d.macros || {}), unidades: vol_comparativoUnidades(d.regras || [], d.macros || {}, d.unidades || unid_lista()) };
+  return { mes: d.mes, regras: d.regras || [], macros: d.macros || {}, operRegras: d.operRegras || {}, escopos: vol_montarEscopos(d.regras || [], d.macros || {}), unidades: vol_comparativoUnidades(d.regras || [], d.macros || {}, d.unidades || unid_lista()) };
 }
 function vol_limpo(x) { return JSON.parse(JSON.stringify(x, (k, v) => (typeof v === 'number' && !isFinite(v)) ? null : v)); }
 
@@ -17833,8 +17914,29 @@ async function vol_calcular() {
       vol_aplicarAjuste(r, ajustes[id]);
       macros[id] = r;
     }
+    // Vazão média e tempo de operação — só macros de regras de captação e produção
+    const operRegras = {}, intsMacro = {};
+    for (const r of regras.filter(r => r.tipo === 'captacao' || r.tipo === 'producao')) {
+      for (const p of r.parcelas) {
+        if (p.macroId in intsMacro) continue;
+        intsMacro[p.macroId] = null;
+        const m = M.macros.find(x => x._id === p.macroId);
+        if (!m || !macros[p.macroId]) continue;
+        try {
+          const o = await vol_operacaoMacro(m, mes);
+          if (o) { intsMacro[p.macroId] = o.ints; const { ints, ...semInts } = o; macros[p.macroId].oper = semInts; }
+        } catch (e) { console.warn('operação', m.nome, e); }
+      }
+      const pos = r.parcelas.filter(p => p.sinal > 0 && intsMacro[p.macroId]);
+      if (!pos.length) continue;
+      if (r.parcelas.length === 1) { operRegras[r._id] = { ...macros[pos[0].macroId].oper, unica: true }; continue; }
+      // Vários macros: a unidade opera quando qualquer macro positivo opera (união dos intervalos)
+      const todos = pos.flatMap(p => intsMacro[p.macroId]).sort((a, b) => a[0] - b[0]);
+      const un = []; todos.forEach(([s0, e0]) => vol_juntarIntervalo(un, s0, e0));
+      operRegras[r._id] = { horas: un.reduce((a, [s0, e0]) => a + (e0 - s0), 0) / 3600e3, semDadoH: Math.max(...pos.map(p => macros[p.macroId].oper.semDadoH || 0)), metodo: 'união dos macros positivos' };
+    }
     const agora = Date.now();
-    const doc = vol_limpo({ setor: setorAtual(), tipo: 'fechamento', mes, status: 'previa', regras, macros, ajustes, unidades: unid_lista(),
+    const doc = vol_limpo({ setor: setorAtual(), tipo: 'fechamento', mes, status: 'previa', regras, macros, ajustes, operRegras, unidades: unid_lista(),
       assinatura: vol_assinatura(mes), calculadoEm: agora, calculadoPor: S.user?.email || '', calculadoNome: S.user?.nome || '',
       fechadoEm: null, fechadoPor: '', reabertoEm: (V.doc && V.doc.reabertoEm) || null, reabertoPor: (V.doc && V.doc.reabertoPor) || '' });
     V.doc = doc; V.docMes = mes;
@@ -17999,7 +18101,21 @@ function vol_renderVolumes() {
   const fonteTxt = { supervisorio: 'supervisório', campo: 'leitura de campo', vazao: 'pela vazão', virtual: 'ponto virtual' };
   const parcial = t => t && t.semDado ? '<div style="font-size:10.5px;color:var(--red);font-weight:400">parcial: ' + t.semDado + ' sem dado</div>' : '';
   // Linhas dos macros de uma regra (escondidas até clicar na regra)
-  const linhasMacros = (l, k) => (l.regra.parcelas || []).map(p => {
+  const OR = R.operRegras || {};
+  let temOp = false;   // colunas de vazão/operação no escopo que está sendo desenhado
+  const opMacro = (x, rot) => !temOp ? '' : (rot === 'C' || rot === 'P') && x.oper
+    ? '<td style="text-align:right;white-space:nowrap" title="' + escHtml('pela ' + x.oper.metodo) + '">' + vol_fmtVazao(x.oper.vazaoLs) + '</td><td style="text-align:right;white-space:nowrap">' + vol_fmtHorasOper(x.oper, x.horasMes) + '</td>'
+    : '<td></td><td></td>';
+  const opRegra = (l, rot) => {
+    if (!temOp) return '';
+    const o = (rot === 'C' || rot === 'P') ? OR[l.regra._id] : null;
+    if (!o) return '<td></td><td></td>';
+    const vaz = o.unica ? o.vazaoLs : (o.horas > 0 ? l.med / (o.horas * 3.6) : null);
+    return '<td style="text-align:right;white-space:nowrap;font-weight:600" title="' + escHtml(o.unica ? 'pela ' + o.metodo : 'volume macromedido ÷ tempo de operação (união dos macros positivos)') + '">' + vol_fmtVazao(vaz) + '</td>' +
+      '<td style="text-align:right;white-space:nowrap;font-weight:600">' + vol_fmtHorasOper(o, R.horasMes || vol_diasNoMes(R.mes) * 24) + '</td>';
+  };
+  const vazias = () => temOp ? '<td></td><td></td>' : '';
+  const linhasMacros = (l, k, rot) => (l.regra.parcelas || []).map(p => {
     const x = R.macros[p.macroId] || {};
     const al = [...(x.alertas || []), ...(x.alertasHist || []), ...(x.alertasEst || [])];
     const sg = (p.sinal < 0 ? -1 : 1) * (l.invertido ? -1 : 1);
@@ -18012,10 +18128,10 @@ function vol_renderVolumes() {
         (al.length ? '<div style="color:var(--amber)"><i class="ti ti-alert-triangle"></i> ' + al.map(escHtml).join(' · ') + '</div>' : '') + '</td>' +
       vol_celNum(x.medido != null ? sg * x.medido : null) +
       '<td style="text-align:right;white-space:nowrap;color:var(--amber)">' + (est || (x.situacao === 'sem dado' ? '' : '—')) + '</td>' +
-      '<td style="text-align:right;white-space:nowrap;font-weight:600' + (x.situacao === 'sem dado' ? ';color:var(--red)' : '') + '">' + (x.volume != null ? vol_fmtM3(sg * x.volume) : 'sem dado') + '</td></tr>';
+      '<td style="text-align:right;white-space:nowrap;font-weight:600' + (x.situacao === 'sem dado' ? ';color:var(--red)' : '') + '">' + (x.volume != null ? vol_fmtM3(sg * x.volume) : 'sem dado') + '</td>' + opMacro(x, rot) + '</tr>';
   }).join('');
   const grupo = (titulo, linhas, total, cor, rotulo, ek) => {
-    if (!linhas.length) return '<tr><td style="font-weight:600;color:' + cor + '">' + titulo + '</td><td style="color:var(--text3);font-size:11.5px">nenhuma regra</td><td style="text-align:right">0</td><td style="text-align:right">0</td><td style="text-align:right;font-weight:700">0</td></tr>';
+    if (!linhas.length) return '<tr><td style="font-weight:600;color:' + cor + '">' + titulo + '</td><td style="color:var(--text3);font-size:11.5px">nenhuma regra</td><td style="text-align:right">0</td><td style="text-align:right">0</td><td style="text-align:right;font-weight:700">0</td>' + vazias() + '</tr>';
     let h = '';
     linhas.forEach((l, i) => {
       const r = l.regra;
@@ -18025,10 +18141,10 @@ function vol_renderVolumes() {
         (l.negativo ? '<div style="font-size:10.5px;color:var(--red)"><i class="ti ti-alert-triangle"></i> total negativo — conferir regra ou leituras</div>' : '');
       h += '<tr style="cursor:pointer" onclick="vol_toggleDet(\'' + k + '\')"><td style="font-weight:600;color:' + cor + '">' + (i === 0 ? titulo : '') + '</td>' +
         '<td style="font-size:12px"><i id="vol-ic-' + k + '" class="ti ti-chevron-' + (V.abertos[k] ? 'down' : 'right') + '" style="color:var(--text3)"></i> ' + escHtml(lado + r.nome) + parcial(l) + marca + '</td>' +
-        vol_celNum(l.med) + vol_celNum(Math.round(l.est) ? l.est : null, ';color:var(--amber)') + vol_celNum(l.vol, ';font-weight:600' + (l.negativo ? ';color:var(--red)' : '')) + '</tr>' + linhasMacros(l, k);
+        vol_celNum(l.med) + vol_celNum(Math.round(l.est) ? l.est : null, ';color:var(--amber)') + vol_celNum(l.vol, ';font-weight:600' + (l.negativo ? ';color:var(--red)' : '')) + opRegra(l, rotulo) + '</tr>' + linhasMacros(l, k, rotulo);
     });
     h += '<tr style="border-top:1px solid var(--border)"><td></td><td style="font-size:11.5px;font-weight:700;color:' + cor + '">Total ' + titulo.toLowerCase() + parcial(total) + '</td>' +
-      vol_celNum(total.med, ';font-weight:700') + vol_celNum(Math.round(total.est) ? total.est : null, ';font-weight:700;color:var(--amber)') + vol_celNum(total.vol, ';font-weight:800' + (total.negativo ? ';color:var(--red)' : '')) + '</tr>';
+      vol_celNum(total.med, ';font-weight:700') + vol_celNum(Math.round(total.est) ? total.est : null, ';font-weight:700;color:var(--amber)') + vol_celNum(total.vol, ';font-weight:800' + (total.negativo ? ';color:var(--red)' : '')) + vazias() + '</tr>';
     return h;
   };
   const escopos = R.escopos.filter(e => !V.escopo || e.k === V.escopo);
@@ -18037,19 +18153,20 @@ function vol_renderVolumes() {
   el.innerHTML = erro + barra + '<p style="font-size:12px;color:var(--text2);margin-bottom:8px">' + vol_fmtMes(mes) + ': 01/' + mes.slice(5) + ' 08:00 → 01/' + vol_proxMes(mes).slice(5) + ' 08:00 (' + vol_diasNoMes(mes) + ' dias). ' +
     lista.length + ' macros' + (nEst ? ' · <b style="color:var(--amber)">' + nEst + ' com estimativa</b>' : '') + (nSem ? ' · <b style="color:var(--red)">' + nSem + ' sem dado</b>' : '') +
     '. Clique numa linha para ver os macros; clique num macro para ver ou ajustar a estimativa.</p>' +
-    escopos.map(e => '<div style="border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;margin-bottom:10px">' +
+    escopos.map(e => (temOp = [...e.captacao, ...e.producao].some(l => OR[l.regra._id]), '') + '<div style="border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;margin-bottom:10px">' +
       '<div style="font-weight:700;font-size:13.5px;margin-bottom:6px">' + escHtml(e.nome) + '</div>' +
-      '<table class="data-table" style="margin:0"><colgroup><col style="width:110px"><col><col style="width:125px"><col style="width:125px"><col style="width:135px"></colgroup>' +
-      '<thead><tr><th></th><th></th><th style="text-align:right">Macromedido (<span class="unid">m³</span>)</th><th style="text-align:right">Estimado (<span class="unid">m³</span>)</th><th style="text-align:right">Total (<span class="unid">m³</span>)</th></tr></thead><tbody>' +
-      (e.captacao.length ? grupo('Captado', e.captacao, e.C, '#0d9488', 'C', e.k) + '<tr><td></td><td colspan="4" style="font-size:10.5px;color:var(--text3);padding-top:0">o captado (água bruta) não entra no disponibilizado</td></tr>' : '') +
+      '<table class="data-table" style="margin:0"><colgroup><col style="width:110px"><col><col style="width:125px"><col style="width:125px"><col style="width:135px">' + (temOp ? '<col style="width:105px"><col style="width:115px">' : '') + '</colgroup>' +
+      '<thead><tr><th></th><th></th><th style="text-align:right">Macromedido (<span class="unid">m³</span>)</th><th style="text-align:right">Estimado (<span class="unid">m³</span>)</th><th style="text-align:right">Total (<span class="unid">m³</span>)</th>' +
+        (temOp ? '<th style="text-align:right" title="Captação e produção: vazão média com a unidade operando">Vazão média (<span class="unid">L/s</span>)</th><th style="text-align:right" title="Tempo com vazão acima de zero (ou totalizador subindo)">Operação (<span class="unid">h</span>)</th>' : '') + '</tr></thead><tbody>' +
+      (e.captacao.length ? grupo('Captado', e.captacao, e.C, '#0d9488', 'C', e.k) + '<tr><td></td><td colspan="' + (temOp ? 6 : 4) + '" style="font-size:10.5px;color:var(--text3);padding-top:0">o captado (água bruta) não entra no disponibilizado</td></tr>' : '') +
       grupo('Produzido', e.producao, e.P, 'var(--blue)', 'P', e.k) +
       grupo('Importado', e.importado, e.I, 'var(--green)', 'I', e.k) +
       grupo('Exportado', e.exportado, e.E, 'var(--red)', 'E', e.k) +
       '<tr style="background:var(--bg2)"><td style="font-weight:700">Disponibilizado</td><td style="font-size:11px;color:var(--text3)">Produzido + Importado − Exportado' + parcial(e.D) + '</td>' +
-        vol_celNum(e.D.med, ';font-weight:700') + vol_celNum(Math.round(e.D.est) ? e.D.est : null, ';font-weight:700;color:var(--amber)') + vol_celNum(e.D.vol, ';font-weight:800' + (e.D.negativo ? ';color:var(--red)' : '')) + '</tr>' +
+        vol_celNum(e.D.med, ';font-weight:700') + vol_celNum(Math.round(e.D.est) ? e.D.est : null, ';font-weight:700;color:var(--amber)') + vol_celNum(e.D.vol, ';font-weight:800' + (e.D.negativo ? ';color:var(--red)' : '')) + vazias() + '</tr>' +
       // Volume operacional = 0,5% do disponibilizado (pedido do Lourenço, 21/12/2026)
       '<tr><td style="font-weight:600;color:var(--text2)">Operacional</td><td style="font-size:11px;color:var(--text3)">' + VOL_OPERACIONAL_PCT.toString().replace('.', ',') + '% do disponibilizado</td>' +
-        vol_celNum(e.D.med == null ? null : e.D.med * VOL_OPERACIONAL_PCT / 100, ';color:var(--text2)') + vol_celNum(Math.round(e.D.est) ? e.D.est * VOL_OPERACIONAL_PCT / 100 : null, ';color:var(--amber)') + vol_celNum(e.D.vol == null ? null : e.D.vol * VOL_OPERACIONAL_PCT / 100, ';font-weight:700') + '</tr>' +
+        vol_celNum(e.D.med == null ? null : e.D.med * VOL_OPERACIONAL_PCT / 100, ';color:var(--text2)') + vol_celNum(Math.round(e.D.est) ? e.D.est * VOL_OPERACIONAL_PCT / 100 : null, ';color:var(--amber)') + vol_celNum(e.D.vol == null ? null : e.D.vol * VOL_OPERACIONAL_PCT / 100, ';font-weight:700') + vazias() + '</tr>' +
       '</tbody></table></div>').join('') + vol_renderComparativo(R);
 }
 const VOL_OPERACIONAL_PCT = 0.5;   // volume operacional = 0,5% do disponibilizado
@@ -18057,22 +18174,25 @@ function vol_exportarXLSX() {
   const V = vol_estado(), R = V.resultado;
   if (!R || !R.escopos.length) { toast('Calcule um mês primeiro.'); return; }
   const st = V.doc && V.doc.status === 'fechado' ? 'fechado' : 'prévia';
-  const res = [['Mês', 'Situação', 'Sistema / Município', 'Grandeza', 'Regra', 'Origem', 'Destino', 'Volume (m³)', 'Medido (m³)', 'Estimado (m³)', 'Macros sem dado']];
+  const res = [['Mês', 'Situação', 'Sistema / Município', 'Grandeza', 'Regra', 'Origem', 'Destino', 'Volume (m³)', 'Medido (m³)', 'Estimado (m³)', 'Macros sem dado', 'Vazão média operando (L/s)', 'Tempo de operação (h)']];
+  const OR = R.operRegras || {};
+  const opCols = x => { const o = OR[x.regra._id]; if (!o) return []; const vz = o.unica ? o.vazaoLs : (o.horas > 0 ? x.med / (o.horas * 3.6) : null); return [vz != null ? Math.round(vz * 100) / 100 : '', Math.round(o.horas * 10) / 10]; };
   const n = v => Math.round(v);
   R.escopos.forEach(e => {
     const add = (g, ls) => ls.forEach(x => res.push([vol_fmtMes(R.mes), st, e.nome, g, x.regra.nome + (x.invertido ? ' (fluxo invertido no mês)' : ''),
-      x.regra.tipo === 'transferencia' ? vol_nomeEscopo(x.invertido ? x.regra.destino : x.regra.origem) : '', x.regra.tipo === 'transferencia' ? vol_nomeEscopo(x.invertido ? x.regra.origem : x.regra.destino) : '', n(x.vol), n(x.med), n(x.est), x.semDado || '']));
+      x.regra.tipo === 'transferencia' ? vol_nomeEscopo(x.invertido ? x.regra.destino : x.regra.origem) : '', x.regra.tipo === 'transferencia' ? vol_nomeEscopo(x.invertido ? x.regra.origem : x.regra.destino) : '', n(x.vol), n(x.med), n(x.est), x.semDado || '', ...opCols(x)]));
     add('Captado (bruta)', e.captacao || []); add('Produzido', e.producao); add('Importado', e.importado); add('Exportado', e.exportado);
     if ((e.captacao || []).length) res.push([vol_fmtMes(R.mes), st, e.nome, 'Total captado', '', '', '', n(e.C.vol), n(e.C.med), n(e.C.est), e.C.semDado || '']);
     [['Total produzido', e.P], ['Total importado', e.I], ['Total exportado', e.E], ['Disponibilizado', e.D]].forEach(([g, t]) => res.push([vol_fmtMes(R.mes), st, e.nome, g, '', '', '', n(t.vol), n(t.med), n(t.est), t.semDado || '']));
     const f = VOL_OPERACIONAL_PCT / 100;
     res.push([vol_fmtMes(R.mes), st, e.nome, 'Operacional (' + String(VOL_OPERACIONAL_PCT).replace('.', ',') + '% do disponibilizado)', '', '', '', n(e.D.vol * f), n(e.D.med * f), n(e.D.est * f), '']);
   });
-  const mac = [['Mês', 'Município', 'Macro', 'Sistema', 'Fonte', 'Início', 'Leitura início', 'Como (início)', 'Fim', 'Leitura fim', 'Como (fim)', 'Dias medidos', 'Medido (m³)', 'Estimado (m³)', 'Método', 'Justificativa', 'Volume (m³)', 'Situação', 'Mesmo mês ano anterior (m³)', 'Alertas']];
+  const mac = [['Mês', 'Município', 'Macro', 'Sistema', 'Fonte', 'Início', 'Leitura início', 'Como (início)', 'Fim', 'Leitura fim', 'Como (fim)', 'Dias medidos', 'Medido (m³)', 'Estimado (m³)', 'Método', 'Justificativa', 'Volume (m³)', 'Situação', 'Mesmo mês ano anterior (m³)', 'Alertas', 'Vazão média operando (L/s)', 'Tempo de operação (h)', 'Horas sem dado (operação)', 'Operação: como']];
   Object.values(R.macros).forEach(x => mac.push([vol_fmtMes(R.mes), x.municipio || '', x.nome, x.sistema || '', ({ supervisorio: 'supervisório', campo: 'leitura de campo', vazao: 'vazão integrada', virtual: 'ponto virtual (micromedido ÷ (1 − IPD))' })[x.fonte] || '', x.ini ? vol_fmtDataHora(x.ini.t) : '', x.ini ? x.ini.v : '', x.ini ? x.ini.modo : '',
     x.fim ? vol_fmtDataHora(x.fim.t) : '', x.fim ? x.fim.v : '', x.fim ? x.fim.modo : '', x.medido != null ? Math.round(x.horasMed / 24 * 100) / 100 : '',
     x.medido != null ? n(x.medido) : '', x.estimado ? n(x.estimado) : '', x.estimado ? (VOL_METODOS[x.metodo] || x.metodo) : '', x.justificativa || '',
-    x.volume != null ? n(x.volume) : '', x.situacao || '', x.anoAnterior ? n(x.anoAnterior.volume) : '', [...(x.alertas || []), ...(x.alertasHist || []), ...(x.alertasEst || [])].join(' | ')]));
+    x.volume != null ? n(x.volume) : '', x.situacao || '', x.anoAnterior ? n(x.anoAnterior.volume) : '', [...(x.alertas || []), ...(x.alertasHist || []), ...(x.alertasEst || [])].join(' | '),
+    x.oper && x.oper.vazaoLs != null ? Math.round(x.oper.vazaoLs * 100) / 100 : '', x.oper ? Math.round(x.oper.horas * 10) / 10 : '', x.oper ? Math.round(x.oper.semDadoH || 0) : '', x.oper ? x.oper.metodo : '']));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(res), 'Volumes');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(mac), 'Macros');

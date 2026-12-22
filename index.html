@@ -18917,6 +18917,25 @@ function setor_montarGrafo(features, tol, insercoes) {
     unir(E + p.id, E + o.id); p.liga++; o.liga++;
   });
   // Peças operáveis: ligam-se às pontas e peças fixas próximas, de cada lado.
+  // Saídas livres (2026-12-22): duas peças do mesmo diâmetro, as duas com saída sobrando, um pouco
+  // além da tolerância peça–peça (até 1,6×, 8 m) e ainda separadas: encaixam uma na outra (ex.: tê da
+  // rede principal e a curva do ramal desenhados a 5,2 m). Das mais perto para as mais longe.
+  const livres = [];
+  const cheia = (x) => (x.nPontas || 0) + (x.nPecas || 0) >= setor_saidasPeca(x);
+  const serve = (x) => !x.operavel && !x.terminal && !x.neutra && x.tipo !== 'insercao' && isFinite(setor_saidasPeca(x));
+  pecas.forEach(p => {
+    if (!serve(p) || cheia(p)) return;
+    vizinhos(p.xy, tol.r2 * 1.6).forEach(([k, o, d]) => {
+      if (k !== 'p' || o.id <= p.id || d <= tol.r2 || !serve(o) || cheia(o)) return;
+      if (!(p.dns.length && o.dns.length && setor_dnPecasCompat(p.dns, o.dns))) return;
+      if (raiz(E + p.id) === raiz(E + o.id) || bloqueado(p.xy, o.xy)) return;
+      livres.push([p, o, d]);
+    });
+  });
+  livres.sort((a, b) => a[2] - b[2]).forEach(([p, o, d]) => {
+    if (cheia(p) || cheia(o) || raiz(E + p.id) === raiz(E + o.id)) return;
+    LIG(p, o, 'pc', d); unir(E + p.id, E + o.id); p.liga++; o.liga++; p.nPecas = (p.nPecas || 0) + 1; o.nPecas = (o.nPecas || 0) + 1;
+  });
   const valvulas = [];
   pecas.forEach(p => {
     if (!p.operavel) return;

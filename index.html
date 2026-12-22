@@ -17637,10 +17637,45 @@ async function vol_operacaoMacro(m, mes) {
   if (ap) {
     const pts = await vol_leiturasQ(m, T0 - 86400e3, T1 + 86400e3);
     const o = vol_operPelaVazao(pts, T0, T1, macro_fatorM3h(ap.unidade), vol_paradosConfirmados(m));
-    if (o) return o;
+    if (o) return { ...o, _serie: { pts, fator: macro_fatorM3h(ap.unidade), parados: vol_paradosConfirmados(m) } };
   }
   if (macro_temLeitura(m, 'V')) return vol_operPeloTotalizador(await vol_leiturasVIntervalo(m, T0 - 6 * 3600e3, T1 + 6 * 3600e3), T0, T1, vol_paradosConfirmados(m));
   return null;
+}
+// Regra com vários macros, todos com vazão (22/12/2026): a cada minuto, vazão líquida = Σ(+) − Σ(−) com a
+// última vazão gravada de cada macro (parada confirmada = 0). Operando quando a líquida passa de
+// max(0,1 L/s; 10% da soma dos positivos naquele minuto) — tolera a diferença entre medidores.
+// Ex.: rio de Palmeira = filtro + processo − poço: só opera quando entra mais água do que o poço explica.
+function vol_operLiquida(series, T0, T1) {
+  const S = series.map(x => {
+    const dts = [];
+    for (let i = 1; i < x.pts.length; i++) dts.push(x.pts[i].t - x.pts[i - 1].t);
+    const med = dts.length ? [...dts].sort((a, b) => a - b)[Math.floor(dts.length / 2)] : 3600e3;
+    const gap = Math.max(3600e3, 3 * med);
+    // buraco de leitura que encosta numa parada confirmada conta inteiro como parado
+    const par = [...(x.parados || [])];
+    for (let i = 1; i < x.pts.length; i++) if (x.pts[i].t - x.pts[i - 1].t > gap && vol_tocaParado(x.parados, x.pts[i - 1].t, x.pts[i].t)) par.push([x.pts[i - 1].t, x.pts[i].t]);
+    return { ...x, parados: par, gap, lim: vol_limiarOperLs(x.pts, x.fator), i: -1 };
+  });
+  const passo = 60e3;
+  let op = 0, sem = 0, soma = 0;
+  for (let t = T0; t < T1; t += passo) {
+    let pos = 0, neg = 0, desconhecido = false;
+    for (const x of S) {
+      while (x.i + 1 < x.pts.length && x.pts[x.i + 1].t <= t) x.i++;
+      if (vol_tocaParado(x.parados, t, t + passo)) continue;          // parada confirmada: vazão zero
+      const a = x.i >= 0 ? x.pts[x.i] : null;
+      if (!a) { desconhecido = true; continue; }
+      let q = Math.max(0, a.v * x.fator / 3.6);
+      const prox = x.pts[x.i + 1];
+      if (q > x.lim && (!prox || prox.t - a.t > x.gap) && t - a.t > x.gap) { desconhecido = true; continue; }   // operando e sem gravar: falha
+      if (x.sinal < 0) neg += q; else pos += q;
+    }
+    if (desconhecido) { sem += passo; continue; }
+    const liq = pos - neg;
+    if (liq > Math.max(VOL_OPER_LIMIAR_LS, 0.1 * pos)) { op += passo; soma += liq * passo; }
+  }
+  return { horas: op / 3600e3, semDadoH: sem / 3600e3, vazaoLs: op ? soma / op : null, metodo: 'vazão líquida (+ − −) minuto a minuto' };
 }
 function vol_fmtVazao(v) { return v == null ? '—' : v.toFixed(v < 10 ? 2 : 1).replace('.', ','); }
 function vol_fmtHorasOper(o, horasMes) {
@@ -17922,7 +17957,7 @@ async function vol_calcular() {
       macros[id] = r;
     }
     // Vazão média e tempo de operação — só macros de regras de captação e produção
-    const operRegras = {}, intsMacro = {};
+    const operRegras = {}, intsMacro = {}, seriesMacro = {};
     for (const r of regras.filter(r => r.tipo === 'captacao' || r.tipo === 'producao')) {
       for (const p of r.parcelas) {
         if (p.macroId in intsMacro) continue;
@@ -17931,16 +17966,24 @@ async function vol_calcular() {
         if (!m || !macros[p.macroId]) continue;
         try {
           const o = await vol_operacaoMacro(m, mes);
-          if (o) { intsMacro[p.macroId] = o.ints; const { ints, ...semInts } = o; macros[p.macroId].oper = semInts; }
+          if (o) { intsMacro[p.macroId] = o.ints; seriesMacro[p.macroId] = o._serie || null; const { ints, _serie, ...semInts } = o; macros[p.macroId].oper = semInts; }
         } catch (e) { console.warn('operação', m.nome, e); }
       }
       const pos = r.parcelas.filter(p => p.sinal > 0 && intsMacro[p.macroId]);
       if (!pos.length) continue;
       if (r.parcelas.length === 1) { operRegras[r._id] = { ...macros[pos[0].macroId].oper, unica: true }; continue; }
+      // Todos os macros da regra com vazão: conta líquida minuto a minuto
+      if (r.parcelas.every(p => seriesMacro[p.macroId])) {
+        const T0r = vol_alvoFechamento(mes), T1r = vol_alvoFechamento(vol_proxMes(mes));
+        operRegras[r._id] = vol_operLiquida(r.parcelas.map(p => ({ sinal: p.sinal, ...seriesMacro[p.macroId] })), T0r, T1r);
+        continue;
+      }
+      const semVazao = r.parcelas.filter(p => !seriesMacro[p.macroId]).map(p => (macros[p.macroId] || {}).nome || p.macroId);
       // Vários macros: a unidade opera quando qualquer macro positivo opera (união dos intervalos)
       const todos = pos.flatMap(p => intsMacro[p.macroId]).sort((a, b) => a[0] - b[0]);
       const un = []; todos.forEach(([s0, e0]) => vol_juntarIntervalo(un, s0, e0));
-      operRegras[r._id] = { horas: un.reduce((a, [s0, e0]) => a + (e0 - s0), 0) / 3600e3, semDadoH: Math.max(...pos.map(p => macros[p.macroId].oper.semDadoH || 0)), metodo: 'união dos macros positivos' };
+      operRegras[r._id] = { horas: un.reduce((a, [s0, e0]) => a + (e0 - s0), 0) / 3600e3, semDadoH: Math.max(...pos.map(p => macros[p.macroId].oper.semDadoH || 0)), metodo: 'união dos macros positivos',
+        aviso: 'tempo aproximado — sem vazão: ' + semVazao.join(', ') };
     }
     const agora = Date.now();
     const doc = vol_limpo({ setor: setorAtual(), tipo: 'fechamento', mes, status: 'previa', regras, macros, ajustes, operRegras, unidades: unid_lista(),
@@ -18117,8 +18160,9 @@ function vol_renderVolumes() {
     if (!temOp) return '';
     const o = (rot === 'C' || rot === 'P') ? OR[l.regra._id] : null;
     if (!o) return '<td></td><td></td>';
-    const vaz = o.unica ? o.vazaoLs : (o.horas > 0 ? l.med / (o.horas * 3.6) : null);
-    return '<td style="text-align:right;white-space:nowrap;font-weight:600" title="' + escHtml(o.unica ? 'pela ' + o.metodo : 'volume macromedido ÷ tempo de operação (união dos macros positivos)') + '">' + vol_fmtVazao(vaz) + '</td>' +
+    const vaz = o.vazaoLs != null ? o.vazaoLs : (o.horas > 0 ? l.med / (o.horas * 3.6) : null);
+    return '<td style="text-align:right;white-space:nowrap;font-weight:600" title="' + escHtml(o.vazaoLs != null ? 'pela ' + o.metodo : 'volume macromedido ÷ tempo de operação (união dos macros positivos)') + '">' + vol_fmtVazao(vaz) +
+        (o.aviso ? '<div style="font-size:10px;font-weight:400;color:var(--amber);white-space:normal">' + escHtml(o.aviso) + '</div>' : '') + '</td>' +
       '<td style="text-align:right;white-space:nowrap;font-weight:600">' + vol_fmtHorasOper(o, R.horasMes || vol_diasNoMes(R.mes) * 24) + '</td>';
   };
   const vazias = () => temOp ? '<td></td><td></td>' : '';
@@ -18183,7 +18227,7 @@ function vol_exportarXLSX() {
   const st = V.doc && V.doc.status === 'fechado' ? 'fechado' : 'prévia';
   const res = [['Mês', 'Situação', 'Sistema / Município', 'Grandeza', 'Regra', 'Origem', 'Destino', 'Volume (m³)', 'Medido (m³)', 'Estimado (m³)', 'Macros sem dado', 'Vazão média operando (L/s)', 'Tempo de operação (h)']];
   const OR = R.operRegras || {};
-  const opCols = x => { const o = OR[x.regra._id]; if (!o) return []; const vz = o.unica ? o.vazaoLs : (o.horas > 0 ? x.med / (o.horas * 3.6) : null); return [vz != null ? Math.round(vz * 100) / 100 : '', Math.round(o.horas * 10) / 10]; };
+  const opCols = x => { const o = OR[x.regra._id]; if (!o) return []; const vz = o.vazaoLs != null ? o.vazaoLs : (o.horas > 0 ? x.med / (o.horas * 3.6) : null); return [vz != null ? Math.round(vz * 100) / 100 : '', Math.round(o.horas * 10) / 10]; };
   const n = v => Math.round(v);
   R.escopos.forEach(e => {
     const add = (g, ls) => ls.forEach(x => res.push([vol_fmtMes(R.mes), st, e.nome, g, x.regra.nome + (x.invertido ? ' (fluxo invertido no mês)' : ''),

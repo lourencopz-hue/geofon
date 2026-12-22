@@ -17540,7 +17540,13 @@ async function vol_leiturasQ(m, T0, T1) {
 }
 // Volume (m³) pela integral da vazão (trapézios) entre T0 e T1. Não liga pontos através de falhas:
 // intervalo maior que 1 h ou 3× o intervalo típico do ponto fica como "sem medição".
-function vol_integrarVazao(pts, T0, T1, fator) {
+// Paradas confirmadas ("sistema parado de verdade" na janela do totalizador parado): nesse período não se
+// estima nada — nem volume nem tempo de operação (22/12/2026, caso do poço 002 de Palmeira, 07 a 10/11)
+function vol_paradosConfirmados(m) {
+  return (m && m.paradas || []).filter(d => d.decisao === 'real').map(d => [d.ini, d.fim]);
+}
+function vol_tocaParado(par, s, e) { return (par || []).some(([a, b]) => a < e && s < b); }
+function vol_integrarVazao(pts, T0, T1, fator, parados) {
   if (pts.length < 2) return { vol: 0, horas: 0, ini: null, fim: null };
   const dts = [];
   for (let i = 1; i < pts.length; i++) dts.push(pts[i].t - pts[i - 1].t);
@@ -17553,7 +17559,7 @@ function vol_integrarVazao(pts, T0, T1, fator) {
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1], b = pts[i];
     if (b.t - a.t > lim) {
-      if (Math.abs(a.v * fator / 3.6) <= qLim) {
+      if (Math.abs(a.v * fator / 3.6) <= qLim || vol_tocaParado(parados, a.t, b.t)) {
         const s = Math.max(a.t, T0), e = Math.min(b.t, T1);
         if (e > s) { ms += e - s; if (ini == null || s < ini) ini = s; if (fim == null || e > fim) fim = e; }
       }
@@ -17584,7 +17590,7 @@ function vol_juntarIntervalo(ints, s, e) {
   const u = ints[ints.length - 1];
   if (u && s <= u[1] + 1000) u[1] = Math.max(u[1], e); else ints.push([s, e]);
 }
-function vol_operPelaVazao(pts, T0, T1, fator) {
+function vol_operPelaVazao(pts, T0, T1, fator, parados) {
   if (pts.length < 2) return null;
   const dts = [];
   for (let i = 1; i < pts.length; i++) dts.push(pts[i].t - pts[i - 1].t);
@@ -17599,15 +17605,15 @@ function vol_operPelaVazao(pts, T0, T1, fator) {
     if (e <= s) continue;
     const q = a.v * fator / 3.6;
     if (q <= lim) continue;                       // parado
-    if (b.t - a.t > gap) { sem += e - s; continue; }   // operando e sem gravar há muito tempo: falha
+    if (b.t - a.t > gap) { if (!vol_tocaParado(parados, a.t, b.t)) sem += e - s; continue; }   // sem gravar há muito tempo: falha (ou parada confirmada)
     op += e - s; somaQ += q * (e - s); vol_juntarIntervalo(ints, s, e);
   }
-  if (pts[0].t > T0) sem += Math.min(pts[0].t, T1) - T0;                 // sem leitura no começo do mês
+  if (pts[0].t > T0 && !vol_tocaParado(parados, T0, pts[0].t)) sem += Math.min(pts[0].t, T1) - T0;   // sem leitura no começo do mês
   const ult = pts[pts.length - 1];
-  if (ult.t < T1 && T1 - ult.t > gap) sem += T1 - Math.max(ult.t, T0);   // sem leitura no fim do mês
+  if (ult.t < T1 && T1 - ult.t > gap && !vol_tocaParado(parados, ult.t, T1)) sem += T1 - Math.max(ult.t, T0);   // sem leitura no fim do mês
   return { horas: op / 3600e3, semDadoH: sem / 3600e3, vazaoLs: op ? somaQ / op : null, metodo: 'vazão', ints };
 }
-function vol_operPeloTotalizador(L, T0, T1) {
+function vol_operPeloTotalizador(L, T0, T1, parados) {
   if (L.length < 2) return null;
   const dts = [];
   for (let i = 1; i < L.length; i++) dts.push(L[i].t - L[i - 1].t);
@@ -17619,7 +17625,7 @@ function vol_operPeloTotalizador(L, T0, T1) {
     const a = L[i], b = L[i + 1];
     const s = Math.max(a.t, T0), e = Math.min(b.t, T1);
     if (e <= s) continue;
-    if (b.t - a.t > gap) { sem += e - s; continue; }
+    if (b.t - a.t > gap) { if (!vol_tocaParado(parados, a.t, b.t)) sem += e - s; continue; }
     const dv = b.v - a.v;
     if (dv > 0.5) { op += e - s; vol += dv * (e - s) / (b.t - a.t); vol_juntarIntervalo(ints, s, e); }
   }
@@ -17630,10 +17636,10 @@ async function vol_operacaoMacro(m, mes) {
   const ap = macro_apelidoQ(m);
   if (ap) {
     const pts = await vol_leiturasQ(m, T0 - 86400e3, T1 + 86400e3);
-    const o = vol_operPelaVazao(pts, T0, T1, macro_fatorM3h(ap.unidade));
+    const o = vol_operPelaVazao(pts, T0, T1, macro_fatorM3h(ap.unidade), vol_paradosConfirmados(m));
     if (o) return o;
   }
-  if (macro_temLeitura(m, 'V')) return vol_operPeloTotalizador(await vol_leiturasVIntervalo(m, T0 - 6 * 3600e3, T1 + 6 * 3600e3), T0, T1);
+  if (macro_temLeitura(m, 'V')) return vol_operPeloTotalizador(await vol_leiturasVIntervalo(m, T0 - 6 * 3600e3, T1 + 6 * 3600e3), T0, T1, vol_paradosConfirmados(m));
   return null;
 }
 function vol_fmtVazao(v) { return v == null ? '—' : v.toFixed(v < 10 ? 2 : 1).replace('.', ','); }
@@ -17662,7 +17668,7 @@ async function vol_medirMacroMes(m, mes) {
     // Volume pela vazão
     const ap = macro_apelidoQ(m);
     const pts = await vol_leiturasQ(m, T0, T1);
-    const it = vol_integrarVazao(pts, T0, T1, macro_fatorM3h(ap.unidade));
+    const it = vol_integrarVazao(pts, T0, T1, macro_fatorM3h(ap.unidade), vol_paradosConfirmados(m));
     if (it.horas > 0) {
       r.medido = it.vol; r.horasMed = it.horas;
       r.ini = { t: it.ini, v: null, modo: 'vazão integrada (' + (ap.unidade || 'L/s') + ')' };
@@ -17740,7 +17746,7 @@ async function vol_medirMacroMes(m, mes) {
     if (apQ && r.medido != null && r.medido > 0) {
       try {
         const pts = await vol_leiturasQ(m, r.ini.t, r.fim.t);
-        const it = vol_integrarVazao(pts, r.ini.t, r.fim.t, macro_fatorM3h(apQ.unidade));
+        const it = vol_integrarVazao(pts, r.ini.t, r.fim.t, macro_fatorM3h(apQ.unidade), vol_paradosConfirmados(m));
         if (it.horas >= 0.9 * r.horasMed) {
           const dif = (it.vol - r.medido) / r.medido;
           r.checagemVazao = { volumeVazao: it.vol, dif };

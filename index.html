@@ -6185,7 +6185,8 @@ const LS_MAP_BASE_LAYER = 'geofon_map_base_layer'; // por dispositivo, mesmo pad
 function criarCamadaRuas() {
   return L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '© OpenStreetMap',
-    maxZoom: 19,
+    // 2026-12-22: aproxima até 22 (o fundo é ampliado da imagem do nível 19; a rede continua nítida)
+    maxZoom: 22, maxNativeZoom: 19,
   });
 }
 
@@ -6196,7 +6197,7 @@ function criarCamadaSatelite() {
     'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     {
       attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community',
-      maxZoom: 19,
+      maxZoom: 22, maxNativeZoom: 19,
     }
   );
 }

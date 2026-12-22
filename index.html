@@ -16869,7 +16869,15 @@ function vol_opcoesEscopo(atual, comExterno) {
   return '<option value="">— escolher —</option>' +
     (comExterno ? '<option value="__X">Outro, fora do app (digitar nome)…</option>' + ext : '') +
     '<optgroup label="Municípios">' + mun.map(e => '<option value="' + escHtml(e.k) + '">' + escHtml(e.curto) + '</option>').join('') + '</optgroup>' +
-    '<optgroup label="Sistemas">' + sis.map(e => '<option value="' + escHtml(e.k) + '">' + escHtml(e.curto) + '</option>').join('') + '</optgroup>';
+    '<optgroup label="Sistemas de abastecimento">' + sis.map(e => '<option value="' + escHtml(e.k) + '">' + escHtml(vol_rotuloSistemaOpcao(e.k.slice(2))) + '</option>').join('') + '</optgroup>';
+}
+// Nas listas de origem/destino/escopo, o sistema aparece como "Sistema X — Município(s)" (22/12/2026: para
+// diferenciar, p. ex., o município Laguna do Sistema Cabeçudas, que atende Laguna)
+function vol_rotuloSistemaOpcao(sid) {
+  const s = macro_estado().sistemas.find(x => x.sid === sid);
+  if (!s) return 'Sistema ' + sid;
+  const mun = (s.cidades || []).map(id => macro_nomeCidade(id) || id).join(', ');
+  return 'Sistema ' + s.nome + (mun ? ' — ' + mun : '');
 }
 function vol_regraVigente(r, mes) {
   return (!r.vigIni || r.vigIni <= mes) && (!r.vigFim || mes <= r.vigFim);
